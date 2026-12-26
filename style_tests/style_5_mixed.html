@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #dfd3bd; }
+  canvas { display: block; width: 1920px; height: 1080px; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// =========================================================================
+// 《作曲家》卡② 样图 5：混合媒介画风 (1920x1080)
+// 概念设计：「冷现实拼贴与半调版画 × 暖日常赛璐璐手绘人物 × 蜡笔/硫酸纸音乐光影」
+// =========================================================================
+const W = 1920, H = 1080;
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let seed = 20141128;
+function rnd() {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+
+const INK = '#261C17';
+
+// 1. 混合材质库：复古旧报纸半调网纸 + 暖色水彩纸 + 粗纹牛皮纸
+function makeMixedPaper(w, h, baseHex, mode) {
+  const oc = document.createElement('canvas');
+  oc.width = w; oc.height = h;
+  const g = oc.getContext('2d');
+  g.fillStyle = baseHex; g.fillRect(0, 0, w, h);
+  const img = g.getImageData(0, 0, w, h);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (rnd() - 0.5) * 24;
+    img.data[i] = Math.max(0, Math.min(255, img.data[i] + n));
+    img.data[i+1] = Math.max(0, Math.min(255, img.data[i+1] + n*0.95));
+    img.data[i+2] = Math.max(0, Math.min(255, img.data[i+2] + n*0.88));
+  }
+  g.putImageData(img, 0, 0);
+
+  if (mode === 'halftoneNews') {
+    // 复古印刷半调点阵 + 抽象报栏灰线（象征外界“理论书/头衔/规训”的冷现实！）
+    g.fillStyle = 'rgba(28, 42, 56, 0.16)';
+    for (let y = 4; y < h; y += 8)
+      for (let x = 4; x < w; x += 8) {
+        g.beginPath(); g.arc(x + ((y/8)%2)*4, y, 1.5, 0, Math.PI*2); g.fill();
+      }
+    g.strokeStyle = 'rgba(30, 46, 62, 0.14)'; g.lineWidth = 1;
+    for (let x = 0; x < w; x += 72) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+    for (let y = 12; y < h; y += 11) {
+      g.fillStyle = 'rgba(35, 50, 66, 0.08)';
+      g.fillRect(10, y, 50 * (0.6 + rnd()*0.4), 2.6);
+      g.fillRect(82, y, 50 * (0.6 + rnd()*0.4), 2.6);
+    }
+  } else if (mode === 'fiber') {
+    for (let i = 0; i < 200; i++) {
+      const x = rnd()*w, y = rnd()*h, l = 6 + rnd()*16, a = rnd()*Math.PI*2;
+      g.strokeStyle = rnd()>0.5 ? 'rgba(255,250,238,0.22)' : 'rgba(72,50,32,0.14)';
+      g.lineWidth = 0.8;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a)*l, y + Math.sin(a)*l); g.stroke();
+    }
+  }
+  return ctx.createPattern(oc, 'repeat');
+}
+
+const PAT = {
+  newsCool:  makeMixedPaper(256, 256, '#6E889E', 'halftoneNews'),
+  newsDark:  makeMixedPaper(256, 256, '#3B5063', 'halftoneNews'),
+  warmPaper: makeMixedPaper(280, 280, '#E8CEA2', 'fiber'),
+  kraft:     makeMixedPaper(280, 280, '#D4BC96', 'fiber'),
+  cream:     makeMixedPaper(220, 220, '#F7EEDB', 'fiber'),
+};
+
+// 撕纸拼贴工具
+function tornPts(pts, step = 14, rough = 4) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i+1)%pts.length];
+    const d = Math.hypot(b[0]-a[0], b[1]-a[1]);
+    const n = Math.max(1, Math.round(d/step));
+    const nx = -(b[1]-a[1])/(d||1), ny = (b[0]-a[0])/(d||1);
+    for (let s = 0; s < n; s++) {
+      const t = s/n, off = s===0 ? 0 : (rnd()-0.5)*2*rough;
+      out.push([a[0]+(b[0]-a[0])*t + nx*off, a[1]+(b[1]-a[1])*t + ny*off]);
+    }
+  }
+  return out;
+}
+function drawTornPaper(pts, fill, opts = {}) {
+  const tp = tornPts(pts, opts.step || 14, opts.rough || 4);
+  ctx.save();
+  ctx.shadowColor = `rgba(28, 20, 14, ${opts.shadowAlpha ?? 0.26})`;
+  ctx.shadowBlur = opts.blur ?? 14;
+  ctx.shadowOffsetX = -5; ctx.shadowOffsetY = 7;
+  ctx.beginPath(); ctx.moveTo(tp[0][0], tp[0][1]);
+  for (let i = 1; i < tp.length; i++) ctx.lineTo(tp[i][0], tp[i][1]);
+  ctx.closePath();
+  if (opts.border !== false) {
+    ctx.strokeStyle = opts.borderCol || '#F5EFE2';
+    ctx.lineWidth = (opts.borderW || 6) * 2;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+  ctx.shadowColor = 'transparent';
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (opts.grad) { ctx.save(); ctx.clip(); ctx.fillStyle = opts.grad; ctx.fillRect(0,0,W,H); ctx.restore(); }
+  ctx.restore();
+}
+
+// 油画棒/蜡笔笔触工具（用于温暖情绪光影、蒸汽、飘动音符微尘）
+function pastelStroke(x0, y0, x1, y1, color, w = 5, alpha = 0.72) {
+  const dist = Math.hypot(x1-x0, y1-y0);
+  const steps = Math.max(2, Math.ceil(dist/3.5));
+  const nx = -(y1-y0)/(dist||1), ny = (x1-x0)/(dist||1);
+  ctx.save(); ctx.fillStyle = color;
+  let dr = 0;
+  for (let i = 0; i <= steps; i++) {
+    const t = i/steps; dr = dr*0.7 + (rnd()-0.5)*2.4;
+    const bx = x0+(x1-x0)*t + nx*dr, by = y0+(y1-y0)*t + ny*dr;
+    for (let k = 0; k < Math.round(w*1.3); k++) {
+      if (rnd() < 0.25) continue;
+      ctx.globalAlpha = alpha * (0.35 + rnd()*0.65);
+      const sz = 1 + rnd()*(w*0.42);
+      ctx.fillRect(bx + (rnd()-0.5)*w*1.2, by + (rnd()-0.5)*w*1.2, sz, sz);
+    }
+  }
+  ctx.restore();
+}
+
+// 赛璐璐手绘角色与道具渲染器（支持纸纹水彩叠加 + 清晰暖墨线 + 二分影）
+function celMixed(pathFn, opts = {}) {
+  ctx.save();
+  pathFn();
+  ctx.fillStyle = opts.base; ctx.fill();
+  ctx.save(); pathFn(); ctx.clip();
+  // 内部轻微叠加纸面水彩肌理，让赛璐璐角色融入混合媒介画面！
+  ctx.globalAlpha = 0.16; ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = PAT.cream; ctx.fillRect(0, 0, W, H);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  if (opts.shadowPathFn && opts.shadow) { opts.shadowPathFn(); ctx.fillStyle = opts.shadow; ctx.fill(); }
+  if (opts.rimPathFn && opts.rim) { opts.rimPathFn(); ctx.fillStyle = opts.rim; ctx.fill(); }
+  // 可选：阴影区内手绘排线笔触（作者电影感！）
+  if (opts.hatchBox) {
+    const [hx, hy, hw, hh] = opts.hatchBox;
+    ctx.strokeStyle = 'rgba(34, 24, 18, 0.18)'; ctx.lineWidth = 1.4;
+    for (let d = -hh; d < hw; d += 9) {
+      ctx.beginPath(); ctx.moveTo(hx + d, hy); ctx.lineTo(hx + d + hh*0.5, hy + hh); ctx.stroke();
+    }
+  }
+  ctx.restore();
+  if (opts.ink !== null) {
+    pathFn();
+    ctx.strokeStyle = opts.ink || INK;
+    ctx.lineWidth = opts.inkW ?? 3.0;
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function poly(pts) {
+  return () => {
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+  };
+}
+
+// =========================================================================
+// LAYER 1：混合墙面与地板 — 左侧冷现实撕纸报纸 vs 右侧暖手绘水粉墙面
+// =========================================================================
+ctx.fillStyle = PAT.kraft; ctx.fillRect(0, 0, W, H);
+
+// 左侧冷现实：半调旧报纸撕纸大块（外缘外延，仅在画幅中央保留艺术撕纸冷暖分界线！）
+drawTornPaper([[-30,-30],[960,-30],[840,390],[890,760],[-30,760]], PAT.newsCool, { borderW: 8, rough: 7, blur: 10 });
+// 右侧暖日常：水粉柔光 + 暖纤维纸撕贴层
+const warmWallG = ctx.createRadialGradient(1610, 495, 60, 1520, 520, 920);
+warmWallG.addColorStop(0, 'rgba(255, 230, 154, 0.72)');
+warmWallG.addColorStop(0.5, 'rgba(234, 178, 96, 0.32)');
+warmWallG.addColorStop(1, 'rgba(132, 98, 66, 0.16)');
+drawTornPaper([[880,-30],[1950,-30],[1950,780],[780,780],[855,375]], PAT.warmPaper, { borderW: 9, rough: 8, blur: 14, grad: warmWallG });
+
+// 地板：冷版画底 + 蜡笔斜射冷光
+drawTornPaper([[-30,740],[780,740],[780,1110],[-30,1110]], PAT.newsDark, { borderW: 5, rough: 4, blur: 8 });
+for (let i = 0; i < 16; i++) {
+  pastelStroke(160 + i*28, 750, 310 + i*28, 1070, '#A5C1D4', 14, 0.16);
+}
+
+// =========================================================================
+// LAYER 2：窗外冷现实 — 撕纸拼贴城市 + 半调网点天空 + 钢笔版画雨丝
+// =========================================================================
+const WX = 108, WY = 74, WW = 626, WH = 624;
+ctx.save(); ctx.beginPath(); ctx.rect(WX, WY, WW, WH); ctx.clip();
+const skyG = ctx.createLinearGradient(WX, WY, WX, WY + WH);
+skyG.addColorStop(0, '#4E6B84'); skyG.addColorStop(0.55, '#84A1B6'); skyG.addColorStop(1, '#BDD0DC');
+ctx.fillStyle = skyG; ctx.fillRect(WX, WY, WW, WH);
+// 天空叠一层半调网点，强化“冷峻印刷世界”质感
+ctx.globalAlpha = 0.25; ctx.fillStyle = PAT.newsCool; ctx.fillRect(WX, WY, WW, WH);
+ctx.globalAlpha = 1;
+
+// 手撕棉纸白云 + 粉彩柔边
+drawTornPaper([[160,165],[240,148],[355,156],[375,186],[265,204],[152,190]], '#E8F0F4', { borderW: 4, rough: 5, blur: 6 });
+drawTornPaper([[415,212],[520,196],[648,208],[658,236],[540,248],[410,236]], '#E2ECF2', { borderW: 4, rough: 5, blur: 6 });
+
+// 远楼：旧报纸剪贴
+[[95,380,105,340],[190,330,90,390],[272,400,115,320],[375,305,95,415],[460,355,105,365],[555,295,110,425],[650,365,100,355]].forEach(([bx,by,bw,bh]) => {
+  drawTornPaper([[bx,by],[bx+bw,by],[bx+bw,by+bh],[bx,by+bh]], PAT.newsCool, { borderW: 3.5, borderCol: '#DCE6EC', rough: 2.5, blur: 6 });
+});
+// 近楼：深青半调拼贴楼 + 温暖油画棒小窗灯火
+[[96,448,148,270,true],[236,482,124,236,false],[352,412,138,306,true],[480,470,132,248,false],[600,424,140,294,true]].forEach(([bx,by,bw,bh,pitched]) => {
+  const pts = pitched ? [[bx,by],[bx+bw*0.5,by-44],[bx+bw,by],[bx+bw,by+bh],[bx,by+bh]] : [[bx,by],[bx+bw,by],[bx+bw,by+bh],[bx,by+bh]];
+  drawTornPaper(pts, PAT.newsDark, { borderW: 4.5, borderCol: '#E5ECF0', rough: 2.2, blur: 10 });
+  for (let wy = by + 26; wy < WY + WH - 28; wy += 42)
+    for (let wx = bx + 20; wx < bx + bw - 26; wx += 32) {
+      if (rnd() < 0.24) {
+        pastelStroke(wx+2, wy+10, wx+12, wy+10, '#FCE5A4', 11, 0.85);
+      }
+    }
+});
+// 钢笔墨线电线杆与斜雨丝
+ctx.strokeStyle = '#1E2A35'; ctx.lineWidth = 4;
+ctx.beginPath(); ctx.moveTo(182, 336); ctx.lineTo(182, 700); ctx.stroke();
+ctx.lineWidth = 2.6;
+ctx.beginPath(); ctx.moveTo(156, 360); ctx.lineTo(208, 360); ctx.moveTo(162, 384); ctx.lineTo(202, 384); ctx.stroke();
+ctx.lineWidth = 1.8;
+ctx.beginPath(); ctx.moveTo(WX, 360); ctx.quadraticCurveTo(WX + WW*0.5, 434, WX + WW, 392); ctx.stroke();
+ctx.beginPath(); ctx.moveTo(WX, 388); ctx.quadraticCurveTo(WX + WW*0.5, 468, WX + WW, 414); ctx.stroke();
+for (let i = 0; i < 52; i++) {
+  const rx = WX + rnd()*WW, ry = WY + rnd()*WH;
+  pastelStroke(rx, ry, rx - 12, ry + 34, '#EEF5F8', 1.8, 0.55);
+}
+ctx.restore();
+
+// 窗框（赛璐璐墨线木框 + 硫酸纸/蜡笔飘动纱帘 + 拼贴书本与手绘绿萝）
+celMixed(poly([[WX-24,WY-24],[WX+WW+24,WY-24],[WX+WW+24,WY+4],[WX-24,WY+4]]), { base: '#593E2E', inkW: 2.8 });
+celMixed(poly([[WX-24,WY],[WX+4,WY],[WX+4,WY+WH+8],[WX-24,WY+WH+8]]), { base: '#593E2E', rim: '#8EA8BC', rimPathFn: poly([[WX-2,WY],[WX+4,WY],[WX+4,WY+WH],[WX-2,WY+WH]]), inkW: 2.8 });
+celMixed(poly([[WX+WW-4,WY],[WX+WW+24,WY],[WX+WW+24,WY+WH+8],[WX+WW-4,WY+WH+8]]), { base: '#6A4A35', inkW: 2.8 });
+celMixed(poly([[WX+WW*0.49,WY],[WX+WW*0.49+16,WY],[WX+WW*0.49+16,WY+WH],[WX+WW*0.49,WY+WH]]), { base: '#4E3729', inkW: 2.4 });
+celMixed(poly([[WX,WY+WH*0.54],[WX+WW,WY+WH*0.54],[WX+WW,WY+WH*0.54+16],[WX,WY+WH*0.54+16]]), { base: '#4E3729', inkW: 2.4 });
+
+// 硫酸纸感纱帘 + 轻盈蜡笔褶皱
+ctx.save(); ctx.globalAlpha = 0.68;
+drawTornPaper([[WX+WW-112,WY+2],[WX+WW+6,WY+2],[WX+WW+8,WY+WH-10],[WX+WW-166,WY+WH-32],[WX+WW-196,WY+440],[WX+WW-134,WY+220]], '#F2F6F8', { borderW: 4, rough: 3.5, blur: 10 });
+ctx.restore();
+pastelStroke(WX+WW-72, WY+30, WX+WW-128, WY+WH-40, '#FBE9C4', 6, 0.35);
+celMixed(poly([[WX-44,WY-40],[WX+WW+48,WY-40],[WX+WW+48,WY-30],[WX-44,WY-30]]), { base: '#3A2B22', inkW: 2.2 });
+
+// 窗台 + 拼贴旧书 + 赛璐璐绿萝
+celMixed(poly([[WX-48,WY+WH-2],[WX+WW+48,WY+WH-2],[WX+WW+48,WY+WH+36],[WX-48,WY+WH+36]]), {
+  base: '#6A4B37', shadow: '#412C1F', shadowPathFn: poly([[WX-48,WY+WH+18],[WX+WW+48,WY+WH+18],[WX+WW+48,WY+WH+36],[WX-48,WY+WH+36]]),
+  rim: '#9EB5C6', rimPathFn: poly([[WX-48,WY+WH-2],[WX+WW+48,WY+WH-2],[WX+WW+48,WY+WH+8],[WX-48,WY+WH+8]]), inkW: 2.6
+});
+drawTornPaper([[134,668],[266,668],[266,698],[134,698]], '#465F74', { borderW: 3, rough: 1.5, blur: 6 });
+drawTornPaper([[144,642],[262,642],[262,668],[144,668]], '#C26D52', { borderW: 3, rough: 1.5, blur: 6 });
+drawTornPaper([[126,616],[234,616],[234,642],[126,642]], '#627E56', { borderW: 3, rough: 1.5, blur: 6 });
+
+celMixed(poly([[556,626],[654,626],[638,698],[572,698]]), { base: '#BE6B4E', shadow: '#874632', shadowPathFn: poly([[556,626],[596,626],[596,698],[572,698]]), inkW: 2.5 });
+celMixed(poly([[546,612],[664,612],[664,630],[546,630]]), { base: '#C97557', inkW: 2.5 });
+[[575,595,38,22,-0.4],[625,582,42,22,0.3],[602,556,35,20,-0.1],[546,612,30,18,-0.6],[658,605,34,18,0.5],
+ [528,645,25,16,-0.8],[514,682,22,14,-0.9],[504,724,19,13,-0.7],[678,638,25,15,0.7],[690,676,22,14,0.8],[698,716,19,13,0.6]
+].forEach(([lx,ly,rx,ry,rot], idx) => {
+  ctx.save(); ctx.translate(lx, ly); ctx.rotate(rot);
+  celMixed(() => { ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI*2); }, {
+    base: idx % 2 ? '#7E9D62' : '#5E7D4F', shadow: '#3D5736', shadowPathFn: () => { ctx.beginPath(); ctx.rect(-rx, 2, rx*2, ry); }, inkW: 2.2
+  });
+  ctx.restore();
+});
+
+// 墙面撕纸拍立得与真实拼贴乐谱 + 搁板
+function mixedNote(x, y, w, h, rot, isPhoto) {
+  ctx.save(); ctx.translate(x+w/2, y+h/2); ctx.rotate(rot);
+  drawTornPaper([[-w/2,-h/2],[w/2,-h/2],[w/2,h/2],[-w/2,h/2]], PAT.cream, { borderW: 3, rough: 2.5, blur: 8 });
+  ctx.fillStyle = 'rgba(232, 206, 152, 0.85)'; ctx.fillRect(-20, -h/2 - 8, 40, 14);
+  if (isPhoto) {
+    ctx.fillStyle = PAT.newsCool; ctx.fillRect(-w/2+10, -h/2+12, w-20, h-38);
+    ctx.fillStyle = '#364A5C'; ctx.fillRect(-w/2+10, -h/2+h-52, w-20, 26);
+    pastelStroke(-16, -24, -4, -24, '#FCE29B', 14, 0.9);
+  } else {
+    for (let ly = -h/2+24; ly < h/2-14; ly += 20) pastelStroke(-w/2+12, ly, w/2-12, ly, '#7A6450', 1.8, 0.65);
+  }
+  ctx.restore();
+}
+mixedNote(852, 202, 108, 134, -0.05, false);
+mixedNote(986, 156, 98, 122, 0.04, true);
+mixedNote(1106, 218, 118, 144, -0.03, false);
+
+// 右上木搁板 + 拼贴黑胶/书脊
+celMixed(poly([[1310,204],[1830,204],[1830,228],[1310,228]]), { base: '#6C4C35', shadow: '#452E1E', shadowPathFn: poly([[1310,218],[1830,218],[1830,228],[1310,228]]), inkW: 2.4 });
+[[1332,96,32,108,'#4B647A'],[1368,108,26,96,'#C26D52'],[1398,88,32,116,'#A87B4F'],[1435,114,26,90,'#5C7558'],
+ [1466,102,30,102,'#D6A55D'],[1514,132,96,72,'#6B4A34'],[1632,120,26,84,'#5B7489'],[1662,108,32,96,'#C9925B'],[1698,126,30,78,'#B8644B']
+].forEach(([sx,sy,sw,sh,col]) => {
+  drawTornPaper([[sx,sy],[sx+sw,sy],[sx+sw,sy+sh],[sx,sy+sh]], col, { borderW: 2.5, rough: 1.2, blur: 6 });
+});
+
+// =========================================================================
+// LAYER 3：实木书桌 + 赛璐璐手绘人物、吉他与核心道具（带手绘排线暗部）
+// =========================================================================
+const deskG = ctx.createRadialGradient(1540, 745, 50, 1520, 760, 620);
+deskG.addColorStop(0.0, '#FBE2A4'); deskG.addColorStop(0.4, '#D9A05D'); deskG.addColorStop(1.0, '#785032');
+celMixed(poly([[690,684],[1920,684],[1920,926],[580,926]]), {
+  base: deskG,
+  shadow: 'rgba(46, 28, 18, 0.30)', shadowPathFn: poly([[690,684],[1080,684],[1160,926],[580,926]]),
+  inkW: 3.0
+});
+// 桌面叠加手绘蜡笔木纹与暖光刷痕
+for (let y = 708; y < 916; y += 26) pastelStroke(660, y, 1900, y + (rnd()-0.5)*8, '#8E5C36', 3.5, 0.22);
+celMixed(poly([[580,926],[1920,926],[1920,964],[580,964]]), { base: '#5C3C27', shadow: '#3D2517', shadowPathFn: poly([[580,946],[1920,946],[1920,964],[580,964]]), inkW: 3.0 });
+ctx.fillStyle = '#3B2518'; ctx.fillRect(624, 964, 1296, 116);
+celMixed(poly([[1536,982],[1872,982],[1872,1062],[1536,1062]]), { base: '#543624', inkW: 2.6 });
+celMixed(poly([[1676,1012],[1730,1012],[1730,1026],[1676,1026]]), { base: '#E0AE60', inkW: 2.2 });
+
+// 木吉他（赛璐璐墨线 + 纸纹木面 + 暖金油画棒边光）
+celMixed(poly([[648,492],[680,492],[684,724],[644,724]]), { base: '#6A4730', inkW: 2.8 });
+celMixed(poly([[640,438],[688,438],[682,494],[646,494]]), { base: '#442C1D', inkW: 2.8 });
+const gCurve = () => {
+  ctx.beginPath();
+  ctx.moveTo(646,724); ctx.lineTo(684,724);
+  ctx.bezierCurveTo(736,728, 756,774, 732,822);
+  ctx.bezierCurveTo(784,858, 790,948, 738,982);
+  ctx.bezierCurveTo(702,1004, 646,1004, 612,982);
+  ctx.bezierCurveTo(568,948, 574,858, 622,822);
+  ctx.bezierCurveTo(596,774, 610,728, 646,724); ctx.closePath();
+};
+celMixed(gCurve, {
+  base: '#D09456', shadow: '#8D5B34',
+  shadowPathFn: () => { ctx.beginPath(); ctx.moveTo(560,720); ctx.lineTo(662,720); ctx.lineTo(666,1010); ctx.lineTo(560,1010); ctx.closePath(); },
+  rim: '#FCE09B', rimPathFn: poly([[726,724],[795,724],[795,1010],[720,1010]]),
+  hatchBox: [575, 730, 88, 270], inkW: 3.2
+});
+celMixed(() => { ctx.beginPath(); ctx.arc(676, 804, 32, 0, Math.PI*2); }, { base: '#F2DCAD', inkW: 2.2 });
+celMixed(() => { ctx.beginPath(); ctx.arc(676, 804, 24, 0, Math.PI*2); }, { base: '#2B1B13', inkW: 2.0 });
+celMixed(poly([[640,876],[714,876],[714,894],[640,894]]), { base: '#472C1D', inkW: 2.4 });
+ctx.strokeStyle = 'rgba(255, 246, 224, 0.88)'; ctx.lineWidth = 1.6;
+for (let s = 0; s < 5; s++) { ctx.beginPath(); ctx.moveTo(656+s*7, 494); ctx.lineTo(660+s*8, 878); ctx.stroke(); }
+
+// 主角“作曲家”（精细赛璐璐墨线 + 纸感阴影排线 + 柔和蜡笔暖边光）
+celMixed(poly([[806,878],[1012,878],[1012,902],[806,902]]), { base: '#694730', inkW: 2.8 });
+celMixed(poly([[826,902],[844,902],[818,1080],[800,1080]]), { base: '#4D3221', inkW: 2.6 });
+celMixed(poly([[972,902],[990,902],[1016,1080],[998,1080]]), { base: '#593A26', inkW: 2.6 });
+celMixed(poly([[822,982],[994,982],[994,996],[822,996]]), { base: '#4D3221', inkW: 2.4 });
+
+celMixed(poly([[818,798],[1052,808],[1042,894],[812,884]]), {
+  base: '#3C4D5D', shadow: '#26333F', shadowPathFn: poly([[812,798],[940,804],[920,894],[812,884]]), hatchBox: [812, 800, 125, 92], inkW: 3.0
+});
+
+const torsoP = () => {
+  ctx.beginPath();
+  ctx.moveTo(844, 586); ctx.bezierCurveTo(874, 550, 916, 538, 954, 540);
+  ctx.bezierCurveTo(996, 544, 1028, 566, 1046, 616);
+  ctx.bezierCurveTo(1062, 666, 1058, 740, 1034, 814);
+  ctx.lineTo(826, 810); ctx.bezierCurveTo(806, 742, 806, 646, 844, 586); ctx.closePath();
+};
+celMixed(torsoP, {
+  base: '#5D745B', shadow: '#3B4C3D',
+  shadowPathFn: () => { ctx.beginPath(); ctx.moveTo(790,540); ctx.lineTo(924,540); ctx.bezierCurveTo(906,640,922,718,944,820); ctx.lineTo(790,820); ctx.closePath(); },
+  rim: '#C0D090', rimPathFn: poly([[1006,548],[1080,548],[1080,824],[1012,824]]),
+  hatchBox: [795, 550, 134, 265], inkW: 3.2
+});
+// 蜡笔暖金高光勾边（混合媒介的点睛笔触！）
+pastelStroke(1024, 566, 1056, 678, '#FDE6A4', 6.5, 0.78);
+
+celMixed(poly([[926,534],[1002,544],[980,584],[918,572]]), { base: '#FAF0D9', inkW: 2.6 });
+
+// 撕纸乐谱本（先铺桌面，再让手与笔自然落在本子上！）
+drawTornPaper([[1146,756],[1374,732],[1410,822],[1182,852]], PAT.cream, { borderW: 4, rough: 2.5, blur: 10 });
+ctx.strokeStyle = 'rgba(92,72,52,0.55)'; ctx.lineWidth = 1.6;
+ctx.beginPath(); ctx.moveTo(1266, 744); ctx.lineTo(1300, 836); ctx.stroke();
+for (let r = 0; r < 5; r++) {
+  pastelStroke(1172+r*5, 768+r*15, 1254+r*5, 758+r*15, '#7A6450', 1.6, 0.65);
+  pastelStroke(1292+r*5, 754+r*15, 1372+r*5, 744+r*15, '#7A6450', 1.6, 0.65);
+}
+
+const armP = () => {
+  ctx.beginPath(); ctx.moveTo(982, 594); ctx.bezierCurveTo(1038, 636, 1110, 692, 1172, 746);
+  ctx.lineTo(1148, 774); ctx.bezierCurveTo(1082, 742, 1004, 704, 954, 652);
+  ctx.bezierCurveTo(944, 636, 956, 602, 982, 594); ctx.closePath();
+};
+celMixed(armP, {
+  base: '#6B8563', shadow: '#435744', shadowPathFn: poly([[946,646],[1160,758],[1148,782],[942,668]]),
+  rim: '#C8D896', rimPathFn: poly([[982,592],[1174,744],[1164,754],[976,608]]), inkW: 3.0
+});
+ctx.fillStyle = '#5D745B'; ctx.beginPath(); ctx.ellipse(970, 622, 16, 26, -0.35, 0, Math.PI*2); ctx.fill();
+celMixed(() => { ctx.beginPath(); ctx.ellipse(1178, 758, 24, 15, 0.22, 0, Math.PI*2); }, { base: '#E6B694', inkW: 2.5 });
+celMixed(poly([[1176,751],[1244,777],[1240,785],[1172,759]]), { base: '#E2AC58', inkW: 2.0 });
+
+celMixed(poly([[942,502],[986,502],[986,548],[942,548]]), { base: '#DDA986', shadow: '#B57F5F', shadowPathFn: poly([[942,502],[968,502],[964,548],[942,548]]), inkW: 2.6 });
+const faceP = () => {
+  ctx.beginPath(); ctx.moveTo(932, 412); ctx.bezierCurveTo(960, 386, 1018, 396, 1030, 434);
+  ctx.lineTo(1038, 456); ctx.lineTo(1028, 464); ctx.bezierCurveTo(1028, 488, 1014, 512, 984, 514);
+  ctx.bezierCurveTo(946, 514, 922, 482, 932, 412); ctx.closePath();
+};
+celMixed(faceP, {
+  base: '#EAC09F', shadow: '#C28D6D',
+  shadowPathFn: poly([[918,390],[994,390],[1004,520],[918,520]]),
+  rim: '#FFF1D4', rimPathFn: poly([[1022,424],[1042,456],[1024,504],[1016,504],[1028,458]]), inkW: 2.8
+});
+ctx.strokeStyle = INK; ctx.lineWidth = 2.6;
+ctx.beginPath(); ctx.moveTo(1004, 449); ctx.quadraticCurveTo(1014, 453, 1022, 450); ctx.stroke();
+ctx.lineWidth = 2.0; ctx.beginPath(); ctx.moveTo(1018, 486); ctx.quadraticCurveTo(1024, 488, 1028, 485); ctx.stroke();
+
+const hairP = () => {
+  ctx.beginPath(); ctx.moveTo(896, 448); ctx.bezierCurveTo(892, 396, 922, 356, 974, 354);
+  ctx.bezierCurveTo(1024, 352, 1054, 384, 1054, 412); ctx.lineTo(1038, 416); ctx.lineTo(1042, 428);
+  ctx.lineTo(1022, 424); ctx.bezierCurveTo(1002, 416, 974, 422, 958, 442);
+  ctx.lineTo(952, 476); ctx.lineTo(940, 492); ctx.bezierCurveTo(916, 496, 900, 478, 896, 448); ctx.closePath();
+};
+celMixed(hairP, {
+  base: '#352620', shadow: '#211713', shadowPathFn: poly([[888,350],[966,350],[956,500],[888,500]]),
+  rim: 'rgba(202, 146, 88, 0.58)', rimPathFn: () => { ctx.beginPath(); ctx.moveTo(996,360); ctx.quadraticCurveTo(1038,372,1049,405); ctx.quadraticCurveTo(1030,382,994,368); ctx.closePath(); },
+  inkW: 3.0
+});
+ctx.strokeStyle = INK; ctx.lineWidth = 2.6;
+ctx.beginPath(); ctx.moveTo(952, 452); ctx.lineTo(1000, 450); ctx.stroke();
+ctx.fillStyle = 'rgba(255, 248, 226, 0.36)'; ctx.fillRect(1000, 441, 26, 18); ctx.strokeRect(1000, 441, 26, 18);
+
+// 桌面道具：揉皱纸团 + 赛璐璐卡带机/节拍器/粗陶杯
+drawTornPaper([[1096,842],[1124,832],[1138,856],[1118,872],[1092,862]], PAT.cream, { borderW: 2.5, rough: 2, blur: 7 });
+drawTornPaper([[1452,852],[1474,844],[1486,866],[1466,878],[1446,868]], PAT.cream, { borderW: 2.5, rough: 2, blur: 7 });
+
+// 赛璐璐卡带机 + 真实纸质感磁带
+celMixed(poly([[1284,618],[1502,618],[1502,716],[1284,716]]), {
+  base: '#9FA9B0', shadow: '#6E7982', shadowPathFn: poly([[1284,696],[1502,696],[1502,716],[1284,716]]),
+  rim: '#F8ECD0', rimPathFn: poly([[1284,618],[1502,618],[1502,626],[1284,626]]), inkW: 2.8
+});
+for (let k = 0; k < 5; k++) celMixed(poly([[1302+k*30,604],[1322+k*30,604],[1322+k*30,618],[1302+k*30,618]]), { base: k===1 ? '#C8674E' : '#CFD6DB', inkW: 2.0 });
+celMixed(poly([[1308,642],[1430,642],[1430,698],[1308,698]]), { base: '#2D3C49', inkW: 2.4 });
+celMixed(() => { ctx.beginPath(); ctx.arc(1342, 670, 13, 0, Math.PI*2); }, { base: '#FAF0D8', inkW: 2.0 });
+celMixed(() => { ctx.beginPath(); ctx.arc(1396, 670, 13, 0, Math.PI*2); }, { base: '#FAF0D8', inkW: 2.0 });
+ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(1342, 670, 5, 0, Math.PI*2); ctx.arc(1396, 670, 5, 0, Math.PI*2); ctx.fill();
+for (let sy = 644; sy <= 692; sy += 12) for (let sx = 1446; sx <= 1484; sx += 12) { ctx.beginPath(); ctx.arc(sx, sy, 2.5, 0, Math.PI*2); ctx.fill(); }
+
+drawTornPaper([[1418,768],[1504,774],[1500,828],[1414,822]], '#3E3028', { borderW: 3, rough: 1.5, blur: 8 });
+celMixed(poly([[1426,775],[1496,780],[1494,802],[1424,797]]), { base: '#C86B50', inkW: 1.4 });
+pastelStroke(1502, 804, 1538, 822, '#2B1F18', 3.5, 0.88);
+pastelStroke(1538, 822, 1528, 846, '#2B1F18', 3.5, 0.88);
+pastelStroke(1528, 846, 1568, 854, '#2B1F18', 3.5, 0.88);
+pastelStroke(1568, 854, 1602, 836, '#2B1F18', 3.5, 0.88);
+
+// 木质节拍器
+celMixed(poly([[1536,716],[1622,716],[1592,582],[1566,582]]), { base: '#83573A', shadow: '#523421', shadowPathFn: poly([[1536,716],[1576,716],[1576,582],[1566,582]]), inkW: 2.6 });
+celMixed(poly([[1556,698],[1602,698],[1586,602],[1572,602]]), { base: '#FAF0D8', inkW: 2.0 });
+ctx.strokeStyle = INK; ctx.lineWidth = 3.2; ctx.beginPath(); ctx.moveTo(1579, 696); ctx.lineTo(1602, 606); ctx.stroke();
+celMixed(poly([[1588,628],[1606,632],[1604,644],[1586,640]]), { base: '#E4B15E', inkW: 2.0 });
+
+// 粗陶杯 + 蜡笔飘逸蒸汽
+celMixed(poly([[1686,762],[1754,762],[1754,836],[1686,836]]), { base: '#C26C51', shadow: '#8C4530', shadowPathFn: poly([[1686,762],[1714,762],[1714,836],[1686,836]]), inkW: 2.6 });
+celMixed(() => { ctx.beginPath(); ctx.ellipse(1720, 762, 34, 10, 0, 0, Math.PI*2); }, { base: '#FAF0D8', inkW: 2.4 });
+celMixed(() => { ctx.beginPath(); ctx.ellipse(1720, 762, 24, 6, 0, 0, Math.PI*2); }, { base: '#4A2F1E', inkW: 1.4 });
+ctx.strokeStyle = INK; ctx.lineWidth = 9; ctx.beginPath(); ctx.arc(1754, 796, 17, -Math.PI/2, Math.PI/2); ctx.stroke();
+ctx.strokeStyle = '#C26C51'; ctx.lineWidth = 4.5; ctx.beginPath(); ctx.arc(1754, 796, 17, -Math.PI/2, Math.PI/2); ctx.stroke();
+
+// =========================================================================
+// LAYER 4：硫酸纸暖光锥 + 赛璐璐鹅颈台灯 + 手工蜡笔飘浮音符微尘（情绪流动层！）
+// =========================================================================
+// 台灯底座、灯杆、灯罩
+celMixed(() => { ctx.beginPath(); ctx.ellipse(1796, 728, 68, 19, 0, 0, Math.PI*2); }, { base: '#D49E52', inkW: 2.8 });
+ctx.save();
+ctx.strokeStyle = INK; ctx.lineWidth = 18; ctx.lineCap = 'round';
+ctx.beginPath(); ctx.moveTo(1796, 714); ctx.bezierCurveTo(1822, 590, 1796, 442, 1650, 456); ctx.stroke();
+ctx.strokeStyle = '#D6A054'; ctx.lineWidth = 12;
+ctx.beginPath(); ctx.moveTo(1796, 714); ctx.bezierCurveTo(1822, 590, 1796, 442, 1650, 456); ctx.stroke();
+ctx.restore();
+celMixed(poly([[1578,444],[1694,444],[1732,516],[1532,516]]), { base: '#40604E', shadow: '#273E32', shadowPathFn: poly([[1532,444],[1610,444],[1588,516],[1532,516]]), inkW: 3.0 });
+celMixed(() => { ctx.beginPath(); ctx.ellipse(1632, 516, 94, 18, 0, 0, Math.PI*2); }, { base: '#FFF9E2', inkW: 2.5 });
+
+// 硫酸纸暖光锥 + 油画棒温暖笔触光晕
+ctx.save();
+ctx.globalCompositeOperation = 'screen';
+const cone = ctx.createRadialGradient(1632, 520, 24, 1590, 710, 490);
+cone.addColorStop(0.0, 'rgba(255, 244, 196, 0.72)');
+cone.addColorStop(0.45, 'rgba(248, 202, 118, 0.34)');
+cone.addColorStop(1.0, 'rgba(232, 164, 82, 0.0)');
+ctx.fillStyle = cone;
+ctx.beginPath(); ctx.moveTo(1536, 516); ctx.lineTo(1728, 516); ctx.lineTo(1920, 910); ctx.lineTo(1160, 910); ctx.closePath(); ctx.fill();
+ctx.restore();
+
+// 蜡笔手绘暖蒸汽与柔和光弧（打破静态，赋予音乐呼吸感）
+pastelStroke(1712, 746, 1700, 712, '#FFFBF0', 5.5, 0.65);
+pastelStroke(1700, 712, 1718, 678, '#FFFBF0', 4.5, 0.52);
+pastelStroke(1718, 678, 1704, 646, '#FFFBF0', 3.5, 0.38);
+
+// 从磁带机与节拍器上方微微飘起的几缕油画棒金色微尘与极简手绘音符线条
+const dust = [[1488,576,6],[1572,612,4.5],[1656,564,5],[1428,648,4],[1712,636,5],[1514,686,3.5],[1368,708,4.5]];
+dust.forEach(([mx,my,r]) => {
+  pastelStroke(mx-r, my, mx+r, my, '#FFF6D0', r*1.8, 0.8);
+});
+// 一缕极克制的蜡笔弧线（像从磁带机轻轻飘散出的旋律流，绝不喧宾夺主）
+pastelStroke(1372, 600, 1418, 566, '#FCE5A6', 3.2, 0.48);
+pastelStroke(1418, 566, 1476, 548, '#FCE5A6', 2.8, 0.36);
+pastelStroke(1476, 548, 1528, 520, '#FCE5A6', 2.4, 0.25);
+
+// 顶层统一纸纤维肌理微融合（令拼贴、赛璐璐、蜡笔浑然一体）
+ctx.save();
+ctx.globalAlpha = 0.14;
+ctx.globalCompositeOperation = 'multiply';
+ctx.fillStyle = PAT.kraft;
+ctx.fillRect(0, 0, W, H);
+ctx.restore();
+</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# Large exported videos (>100MB GitHub limit — hosted in GitHub Releases)
+*.mp4
+*.mov
+*.mkv
+
+# Unused temporary style trials & OS/editor files
+assets/styles/
+node_modules/
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+__pycache__/

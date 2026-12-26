@@ -1,0 +1,132 @@
+{
+  "lr_casual_front": {
+    "file": "lr_casual_front.png",
+    "w": 160,
+    "h": 449
+  },
+  "lr_casual_34": {
+    "file": "lr_casual_34.png",
+    "w": 143,
+    "h": 450
+  },
+  "lr_casual_side": {
+    "file": "lr_casual_side.png",
+    "w": 103,
+    "h": 450
+  },
+  "lr_casual_back": {
+    "file": "lr_casual_back.png",
+    "w": 159,
+    "h": 449
+  },
+  "lr_expr_calm": {
+    "file": "lr_expr_calm.png",
+    "w": 204,
+    "h": 191
+  },
+  "lr_expr_smile": {
+    "file": "lr_expr_smile.png",
+    "w": 204,
+    "h": 191
+  },
+  "lr_expr_sing": {
+    "file": "lr_expr_sing.png",
+    "w": 206,
+    "h": 192
+  },
+  "lr_expr_sad": {
+    "file": "lr_expr_sad.png",
+    "w": 192,
+    "h": 190
+  },
+  "lr_expr_shout": {
+    "file": "lr_expr_shout.png",
+    "w": 193,
+    "h": 195
+  },
+  "lr_stripe_front": {
+    "file": "lr_stripe_front.png",
+    "w": 234,
+    "h": 684
+  },
+  "lr_stripe_34": {
+    "file": "lr_stripe_34.png",
+    "w": 210,
+    "h": 682
+  },
+  "lr_leather_front": {
+    "file": "lr_leather_front.png",
+    "w": 315,
+    "h": 696
+  },
+  "lr_leather_34": {
+    "file": "lr_leather_34.png",
+    "w": 328,
+    "h": 671
+  },
+  "lr_sequin_front": {
+    "file": "lr_sequin_front.png",
+    "w": 335,
+    "h": 716
+  },
+  "lr_sequin_noshades": {
+    "file": "lr_sequin_noshades.png",
+    "w": 203,
+    "h": 627
+  },
+  "lr_carbon_side": {
+    "file": "lr_carbon_side.png",
+    "w": 273,
+    "h": 625
+  },
+  "lr_carbon_34": {
+    "file": "lr_carbon_34.png",
+    "w": 378,
+    "h": 613
+  },
+  "lr_story_swing": {
+    "file": "lr_story_swing.png",
+    "w": 316,
+    "h": 683
+  },
+  "lr_story_bear": {
+    "file": "lr_story_bear.png",
+    "w": 366,
+    "h": 488
+  },
+  "lr_story_write": {
+    "file": "lr_story_write.png",
+    "w": 359,
+    "h": 546
+  },
+  "lr_story_walk": {
+    "file": "lr_story_walk.png",
+    "w": 316,
+    "h": 654
+  },
+  "of_present_front": {
+    "file": "of_present_front.png",
+    "w": 181,
+    "h": 608
+  },
+  "of_present_34": {
+    "file": "of_present_34.png",
+    "w": 175,
+    "h": 608
+  },
+  "of_present_side": {
+    "file": "of_present_side.png",
+    "w": 149,
+    "h": 607
+  },
+  "of_past_front": {
+    "file": "of_past_front.png",
+    "w": 185,
+    "h": 608
+  },
+  "of_past_lookback": {
+    "file": "of_past_lookback.png",
+    "w": 192,
+    "h": 606
+  }
+}

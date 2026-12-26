@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 2400px; height: 1500px; overflow: hidden; background: #e8dcc6; }
+  canvas { display: block; width: 2400px; height: 1500px; }
+</style>
+</head>
+<body>
+<canvas id="sheet" width="2400" height="1500"></canvas>
+<script src="./character.js"></script>
+<script>
+const W = 2400, H = 1500;
+const canvas = document.getElementById('sheet');
+const ctx = canvas.getContext('2d');
+const { drawCharacter, drawPortrait, POSE_LIST } = window.MVCharacter;
+
+let seed = 20260324;
+function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+
+// 1. 复古牛皮纸画册底纹（契合风格⑤ 混合媒介美学）
+const bgPatC = document.createElement('canvas');
+bgPatC.width = 256; bgPatC.height = 256;
+const bgx = bgPatC.getContext('2d');
+bgx.fillStyle = '#E9DEC9'; bgx.fillRect(0, 0, 256, 256);
+const bim = bgx.getImageData(0, 0, 256, 256);
+for (let i = 0; i < bim.data.length; i += 4) {
+  const n = (rnd() - 0.5) * 18;
+  bim.data[i] = Math.min(255, Math.max(0, bim.data[i] + n));
+  bim.data[i+1] = Math.min(255, Math.max(0, bim.data[i+1] + n * 0.95));
+  bim.data[i+2] = Math.min(255, Math.max(0, bim.data[i+2] + n * 0.88));
+}
+bgx.putImageData(bim, 0, 0);
+for (let i = 0; i < 140; i++) {
+  bgx.strokeStyle = rnd() > 0.5 ? 'rgba(255,252,245,0.28)' : 'rgba(92,70,48,0.12)';
+  bgx.lineWidth = 0.8;
+  const x = rnd()*256, y = rnd()*256, a = rnd()*6.28, l = 5 + rnd()*14;
+  bgx.beginPath(); bgx.moveTo(x, y); bgx.lineTo(x + Math.cos(a)*l, y + Math.sin(a)*l); bgx.stroke();
+}
+ctx.fillStyle = ctx.createPattern(bgPatC, 'repeat');
+ctx.fillRect(0, 0, W, H);
+
+// 辅助：画册分区卡片（轻微手工纸边与柔和阴影）
+function drawCard(x, y, w, h, title, accent = '#4B6982') {
+  ctx.save();
+  ctx.shadowColor = 'rgba(42, 30, 18, 0.14)';
+  ctx.shadowBlur = 14; ctx.shadowOffsetX = -3; ctx.shadowOffsetY = 5;
+  ctx.fillStyle = '#F8F2E6';
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 10); ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = '#C8B99E'; ctx.lineWidth = 1.8; ctx.stroke();
+
+  // 顶部简洁标题色条
+  ctx.fillStyle = accent;
+  ctx.beginPath(); ctx.roundRect(x + 14, y + 12, 8, 24, 3); ctx.fill();
+  ctx.fillStyle = '#2B221C';
+  ctx.font = 'bold 20px "Microsoft YaHei", sans-serif';
+  ctx.fillText(title, x + 32, y + 31);
+  ctx.restore();
+}
+
+function drawSubLabel(cx, y, text, sub = '') {
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#2E251F';
+  ctx.font = 'bold 16px "Microsoft YaHei", sans-serif';
+  ctx.fillText(text, cx, y);
+  if (sub) {
+    ctx.fillStyle = '#6E6052';
+    ctx.font = '13px "Microsoft YaHei", sans-serif';
+    ctx.fillText(sub, cx, y + 18);
+  }
+  ctx.restore();
+}
+
+// =========================================================================
+// 顶部主标题横栏
+// =========================================================================
+ctx.fillStyle = '#314454';
+ctx.fillRect(0, 0, W, 82);
+ctx.fillStyle = '#C8322C';
+ctx.fillRect(0, 76, W, 6);
+ctx.fillStyle = '#FAF2E2';
+ctx.font = 'bold 34px "Microsoft YaHei", sans-serif';
+ctx.fillText('《作曲家》MV 角色设定集 · CHARACTER DESIGN SHEET', 44, 52);
+ctx.fillStyle = '#C8D8E4';
+ctx.font = '18px "Microsoft YaHei", sans-serif';
+ctx.textAlign = 'right';
+ctx.fillText(`画风：⑤ 混合媒介（半调拼贴 × 赛璐璐手绘 × 油画棒光影）｜ 模块：character.js（含 ${POSE_LIST.length} 种动作 + 3D 转身接口）`, W - 44, 50);
+ctx.textAlign = 'left';
+
+// =========================================================================
+// ROW 1 (Y: 102..560)：主角李荣浩 4 套参考图妆造 + 核心 NPC 老友两套造型
+// =========================================================================
+drawCard(36, 102, 1590, 456, '一、主角「李荣浩（作曲家）」4 套参考图妆造全身设定（红发层次微狼尾 · 单眼皮丹凤眼）', '#C8322C');
+drawCard(1646, 102, 718, 456, '二、核心叙事 NPC「老友（剪了长发的故人）」独立建档', '#5C745B');
+
+// 6 条参考地平线
+ctx.strokeStyle = 'rgba(130, 112, 92, 0.35)'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 6]);
+ctx.beginPath(); ctx.moveTo(64, 492); ctx.lineTo(1598, 492); ctx.moveTo(1674, 492); ctx.lineTo(2336, 492); ctx.stroke();
+ctx.setLineDash([]);
+
+// 李荣浩 4 套妆造
+const outfitsRow = [
+  { cx: 235, outfit: 'casual_polo',   pose: 'sing_mic_hand',    prop: 'mic_hand',              expr: 'calm',    light: 'warm_desk',  t: '妆造① 日常秋千贴布卫衣', s: '灰卫衣+牛仔领+米白裤+黑框镜 (图5)' },
+  { cx: 630, outfit: 'stripe_tie',    pose: 'sing_mic_hand',    prop: 'mic_hand',              expr: 'singing', light: 'neutral_sheet', t: '妆造② 蓝条纹衬衫红领带', s: '无袖条纹+小兔章+红领带+迷彩裤 (图6)' },
+  { cx: 1025,outfit: 'brown_leather', pose: 'play_guitar_stand',prop: 'electric_guitar_black', expr: 'cool',    light: 'stage_spot', t: '妆造③ 深咖双排扣机车皮衣', s: '深棕皮衣皮裤+墨镜+黑电吉他 (图4)' },
+  { cx: 1420,outfit: 'sequin_blue',   pose: 'play_guitar_stand',prop: 'electric_guitar_cream', expr: 'singing', light: 'stage_spot', t: '妆造④ 蓝调星光亮片舞台装', s: '蓝亮片银边外套+墨镜+奶白吉他 (图1/2)' },
+];
+outfitsRow.forEach(o => {
+  drawCharacter(ctx, {
+    id: 'li_ronghao', outfit: o.outfit, x: o.cx, y: 492, scale: 1.48,
+    facing: 'front', expression: o.expr, pose: o.pose, prop: o.prop, lighting: o.light
+  });
+  drawSubLabel(o.cx, 524, o.t, o.s);
+});
+
+// 核心 NPC 老友两套造型（独立五官、身高比例 0.92、栗棕发色）
+drawCharacter(ctx, { id: 'old_friend', outfit: 'present', x: 1835, y: 492, scale: 1.48, facing: 'front', expression: 'calm', pose: 'idle', lighting: 'cold_city' });
+drawSubLabel(1835, 524, '现今 · 齐耳短发风衣 (present)', '呼应“你剪了长发” · 独立杏眼鹅蛋脸');
+
+drawCharacter(ctx, { id: 'old_friend', outfit: 'past', x: 2175, y: 492, scale: 1.48, facing: 'front', expression: 'happy', pose: 'wave', lighting: 'warm_desk' });
+drawSubLabel(2175, 524, '昔日 · 披肩长发毛衣 (past)', '七八十年代磁带回忆线对比造型');
+
+// =========================================================================
+// ROW 2 (Y: 576..1016)：左侧三视图 + 3D转身接口 ｜ 右侧核心表情表（6 表情）
+// =========================================================================
+drawCard(36, 576, 1344, 440, '三、标准三视图（正 / 侧 / 背）+ 3D 转身接口（背→侧→正）+ 侧面防穿模校验', '#4B6982');
+drawCard(1400, 576, 964, 440, '四、核心表情表（无墨镜特写 · 清晰辨识五官）', '#B8644B');
+
+ctx.strokeStyle = 'rgba(130, 112, 92, 0.32)'; ctx.lineWidth = 1.4; ctx.setLineDash([5, 5]);
+ctx.beginPath(); ctx.moveTo(64, 954); ctx.lineTo(1352, 954); ctx.stroke();
+ctx.setLineDash([]);
+
+// 1) 三视图（正面 / 右侧面 / 背面，妆造①无墨镜直观检视五官与鼻梁）
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'casual_polo', x: 145, y: 954, scale: 1.38, facing: 'front', expression: 'calm', pose: 'idle' });
+drawSubLabel(145, 982, '正面 Front', '标准三视图');
+
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'casual_polo', x: 315, y: 954, scale: 1.38, facing: 'right', expression: 'calm', pose: 'idle' });
+drawSubLabel(315, 982, '侧面 Right', '自然鼻梁+耳后收发');
+
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'casual_polo', x: 485, y: 954, scale: 1.38, facing: 'back', expression: 'calm', pose: 'idle' });
+drawSubLabel(485, 982, '背面 Back', '层次红发狼尾');
+
+// 分隔竖线
+ctx.strokeStyle = 'rgba(130,112,92,0.35)'; ctx.beginPath(); ctx.moveTo(575, 636); ctx.lineTo(575, 995); ctx.stroke();
+
+// 2) 3D 转身动画接口 4 关键帧 (turnProgress: 0.0 -> 0.45 -> 0.78 -> 1.0)
+[
+  { x: 660, tp: 0.0,  lbl: '转身 t=0.00', sub: '背影 Back' },
+  { x: 810, tp: 0.45, lbl: '转身 t=0.45', sub: '正侧 Side' },
+  { x: 960, tp: 0.78, lbl: '转身 t=0.78', sub: '3/4 过渡' },
+  { x: 1105,tp: 1.0,  lbl: '转身 t=1.00', sub: '正面 Front' },
+].forEach(k => {
+  drawCharacter(ctx, { id: 'li_ronghao', outfit: 'stripe_tie', x: k.x, y: 954, scale: 1.32, turnProgress: k.tp, turnDir: 'right', expression: 'calm', pose: 'idle' });
+  drawSubLabel(k.x, 982, k.lbl, k.sub);
+});
+
+// 3) 老友侧面防穿模专项校验（长发严格收于耳后/肩后，绝不铺到脸前！）
+ctx.strokeStyle = 'rgba(130,112,92,0.35)'; ctx.beginPath(); ctx.moveTo(1188, 636); ctx.lineTo(1188, 995); ctx.stroke();
+drawCharacter(ctx, { id: 'old_friend', outfit: 'past', x: 1276, y: 954, scale: 1.34, facing: 'right', expression: 'calm', pose: 'idle' });
+drawSubLabel(1276, 982, '老友侧面校验', '长发收于肩后零穿模');
+
+// 4) 右侧：6 种表情大特写（李荣浩无墨镜清晰五官 + 侧颜特写 + 老友对照）
+const exprGrid = [
+  { x: 1525, y: 745, id: 'li_ronghao', outfit: 'stripe_tie',   expr: 'calm',    view: 'front', t: '平静 Calm',       s: '狭长单眼皮 · 清俊下颌' },
+  { x: 1755, y: 745, id: 'li_ronghao', outfit: 'stripe_tie',   expr: 'happy',   view: 'front', t: '开心 Happy',      s: '弯眼含笑 · 绯红层次碎发' },
+  { x: 1985, y: 745, id: 'li_ronghao', outfit: 'stripe_tie',   expr: 'shy',     view: 'front', t: '害羞 Shy',        s: '微抿浅唇 · 淡腮红' },
+  { x: 2215, y: 745, id: 'li_ronghao', outfit: 'stripe_tie',   expr: 'sad',     view: 'front', t: '难过 Sad',        s: '微蹙眉低落' },
+  { x: 1525, y: 922, id: 'li_ronghao', outfit: 'stripe_tie',   expr: 'singing', view: 'front', t: '深情演唱 Singing', s: '闭目倾情副歌' },
+  { x: 1755, y: 922, id: 'li_ronghao', outfit: 'brown_leather',expr: 'cool',    view: 'front', t: '窄黑超舞台酷感',   s: '窄框墨镜(图1/4)', hideShades: false },
+  { x: 1985, y: 922, id: 'li_ronghao', outfit: 'casual_polo',  expr: 'calm',    view: 'side',  t: '侧颜精雕(图7)',    s: '挺直鼻梁 · 耳后微狼尾', hideShades: true },
+  { x: 2215, y: 922, id: 'old_friend', outfit: 'present',      expr: 'calm',    view: 'front', t: '老友 · 独立五官',  s: '温和杏眼 · 零撞脸' },
+];
+exprGrid.forEach(e => {
+  ctx.fillStyle = '#EFE5D1';
+  ctx.beginPath(); ctx.arc(e.x, e.y - 6, 62, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#D1C1A5'; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.save();
+  ctx.beginPath(); ctx.arc(e.x, e.y - 6, 61, 0, Math.PI * 2); ctx.clip();
+  drawPortrait(ctx, { id: e.id, outfit: e.outfit, view: e.view, x: e.x, y: e.y - 2, scale: 1.92, expression: e.expr, hideShades: e.hideShades !== false });
+  ctx.restore();
+  drawSubLabel(e.x, e.y + 72, e.t, e.s);
+});
+
+// =========================================================================
+// ROW 3 (Y: 1034..1476)：核心动作与道具物理防错预览（全部经 character.js 渲染！）
+// =========================================================================
+drawCard(36, 1034, 2328, 442, '五、动作库与道具绑定实测预览（乐器方向 / 书桌写字 / 侧面屈膝自然走路 / 背吉他矩阵 / 戴耳机零穿模）', '#8C5B36');
+
+ctx.strokeStyle = 'rgba(130, 112, 92, 0.34)'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 6]);
+ctx.beginPath(); ctx.moveTo(64, 1410); ctx.lineTo(2336, 1410); ctx.stroke();
+ctx.setLineDash([]);
+
+// (1) 正面弹电吉他（琴箱在左、琴颈朝右上）
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'sequin_blue', x: 205, y: 1410, scale: 1.38, facing: 'front', expression: 'singing', pose: 'play_guitar_stand', prop: 'electric_guitar_cream', lighting: 'stage_spot' });
+drawSubLabel(205, 1438, '正面弹电吉他', '琴箱在左 · 琴颈朝右上');
+
+// (2) 侧面摇滚弹吉他（琴颈朝面朝方向斜上伸出）
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'brown_leather', x: 500, y: 1410, scale: 1.38, facing: 'right', expression: 'singing', pose: 'play_guitar_rock', prop: 'electric_guitar_black', lighting: 'stage_spot' });
+drawSubLabel(500, 1438, '侧面摇滚弹吉他', '琴颈朝面朝方向斜上伸出');
+
+// (3) 书桌坐姿写歌（配示意木凳、书桌与乐谱本，手握铅笔稳落纸上）
+ctx.save();
+ctx.fillStyle = '#6B4830'; ctx.fillRect(748, 1316, 72, 10); ctx.fillRect(758, 1326, 8, 84); ctx.fillRect(802, 1326, 8, 84);
+ctx.fillStyle = '#B27F4E'; ctx.fillRect(822, 1280, 155, 14); ctx.fillStyle = '#5C3C26'; ctx.fillRect(956, 1294, 12, 116);
+ctx.fillStyle = '#FAF2DF'; ctx.fillRect(834, 1272, 76, 8);
+ctx.restore();
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'casual_polo', x: 794, y: 1410, scale: 1.36, facing: 'right', expression: 'focused', pose: 'sit_desk_write', prop: 'pencil', lighting: 'warm_desk' });
+drawSubLabel(852, 1438, '书桌伏案写歌', '握笔贴手 · 呼应开场场景');
+
+// (4) 侧面自然走路双步态相位（支撑脚踩实 + 摆动腿自然屈膝 + 双臂曲肘对摆）
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'casual_polo', x: 1110, y: 1410, scale: 1.34, facing: 'right', expression: 'calm', pose: 'walk', posePhase: 0.16, lighting: 'cold_city' });
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'casual_polo', x: 1295, y: 1410, scale: 1.34, facing: 'right', expression: 'calm', pose: 'walk', posePhase: 0.66, lighting: 'cold_city' });
+drawSubLabel(1202, 1438, '侧面自然走路（双步态相位）', '支撑脚踩实 · 摆动腿屈膝 · 双臂对摆');
+
+// (5) 背后背木吉他（绑定在躯干矩阵内，同步运动！）
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'casual_polo', x: 1545, y: 1410, scale: 1.34, facing: 'right', expression: 'calm', pose: 'carry_guitar_back', prop: 'guitar_back', lighting: 'warm_desk' });
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'casual_polo', x: 1715, y: 1410, scale: 1.34, facing: 'back', expression: 'calm', pose: 'carry_guitar_back', prop: 'guitar_back', lighting: 'warm_desk' });
+drawSubLabel(1630, 1438, '背吉他（侧 / 背）', '绑定躯干矩阵同步倾斜');
+
+// (6) 经典单手指天（参考图1）+ 秋千坐姿（参考图5）
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'sequin_blue', x: 1930, y: 1410, scale: 1.34, facing: 'front', expression: 'singing', pose: 'point_up', lighting: 'stage_spot' });
+drawSubLabel(1930, 1438, '单手指天 (图1)', '舞台副歌爆发姿势');
+
+// (7) 戴耳机零穿模 + 抱小白熊玩偶彩蛋（参考图3）
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'casual_polo', x: 2115, y: 1410, scale: 1.34, facing: 'right', expression: 'happy', pose: 'idle', prop: 'headphones', lighting: 'warm_desk' });
+drawCharacter(ctx, { id: 'li_ronghao', outfit: 'stripe_tie', x: 2265, y: 1410, scale: 1.34, facing: 'front', expression: 'happy', pose: 'hold_bear', prop: 'bear_plush', lighting: 'warm_desk' });
+drawSubLabel(2190, 1438, '戴耳机 / 抱小白熊(图3)', '耳机贴耳零穿模 · 道具贴手');
+</script>
+</body>
+</html>

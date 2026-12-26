@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #1e2730; }
+  canvas { display: block; width: 1920px; height: 1080px; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<canvas id="out" width="1920" height="1080"></canvas>
+<script>
+// =========================================================================
+// 《作曲家》卡② 样图 1：像素游戏风 (320x180 逻辑画布 × 6 = 1920x1080)
+// 严格限定 28 色调色板 + 4x4 Bayer 有序抖动 + 整数像素栅格，零混像素 (Mixels)
+// =========================================================================
+const W = 320, H = 180;
+
+// 严格 28 色精选色卡：冷现实(蓝灰暮色) vs 暖日常(台灯琥珀胡桃木)
+const PAL = [
+  // 0..6 冷现实：蓝调时刻天空、雨雾、远景楼宇与冷光墙面
+  [0x23, 0x31, 0x3F], // 0: 深冷青灰暗部
+  [0x33, 0x47, 0x59], // 1: 暮色老楼近景
+  [0x47, 0x60, 0x75], // 2: 蓝灰墙影/远楼
+  [0x5E, 0x7A, 0x91], // 3: 暮色天空中段
+  [0x7B, 0x97, 0xAD], // 4: 雾灰蓝天光
+  [0x9E, 0xB6, 0xC6], // 5: 窗外低云/冷高光
+  [0xC7, 0xD7, 0xE0], // 6: 透光纱帘冷白
+
+  // 7..13 暖日常：胡桃木、墙面暖过渡与阴影
+  [0x24, 0x1A, 0x16], // 7: 最深木炭棕(轮廓/暗角)
+  [0x3B, 0x29, 0x20], // 8: 深胡桃木/头发暗部
+  [0x57, 0x3B, 0x2B], // 9: 温暖深木/桌面阴影
+  [0x78, 0x52, 0x38], // 10: 书桌木色中调
+  [0x9C, 0x6D, 0x48], // 11: 受光暖木/吉他面板暗
+  [0xC4, 0x8E, 0x5B], // 12: 暖赭黄/吉他中调
+  [0x6A, 0x63, 0x5D], // 13: 冷暖过渡中性灰褐墙
+
+  // 14..18 琥珀暖光、米白纸张与台灯高光
+  [0xDE, 0xA8, 0x6B], // 14: 暖墙受光/旧纸暗
+  [0xEE, 0xC4, 0x83], // 15: 台灯暖光晕中调
+  [0xF7, 0xDC, 0xA3], // 16: 柔和暖米黄光池
+  [0xFC, 0xEE, 0xC9], // 17: 纸页/灯罩高光暖白
+  [0xFF, 0xF9, 0xE6], // 18: 灯泡核心/蒸汽最亮
+
+  // 19..22 绿植与人物针织开衫(橄榄绿/复古绿)
+  [0x2C, 0x3D, 0x32], // 19: 深墨绿(灯罩暗/开衫暗)
+  [0x44, 0x59, 0x47], // 20: 橄榄灰绿(开衫主色)
+  [0x64, 0x7D, 0x5D], // 21: 受光鼠尾草绿(叶/开衫高光)
+  [0x8B, 0xA3, 0x73], // 22: 绿萝嫩叶亮部
+
+  // 23..27 人物肤色、复古卡带红褐点缀、金属灰
+  [0xB5, 0x63, 0x4B], // 23: 红陶花盆/磁带复古红标
+  [0xD4, 0x9C, 0x7B], // 24: 人物暖肤色
+  [0xA6, 0x73, 0x5A], // 25: 人物肤色阴影
+  [0x86, 0x8F, 0x96], // 26: 金属银灰(卡带机/台灯杆)
+  [0xB3, 0xBA, 0xBE], // 27: 金属亮银
+];
+
+// 4x4 Bayer 有序抖动矩阵 (0..15)
+const BAYER4 = [
+  [ 0,  8,  2, 10],
+  [12,  4, 14,  6],
+  [ 3, 11,  1,  9],
+  [15,  7, 13,  5]
+];
+
+// 整数调色板索引帧缓冲 (保证 100% 严格落入 28 色)
+const buf = new Uint8Array(W * H);
+
+// 确定性伪随机
+let seed = 20140324;
+function rnd() {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+
+function px(x, y, c) {
+  x = x | 0; y = y | 0;
+  if (x >= 0 && x < W && y >= 0 && y < H) buf[y * W + x] = c;
+}
+function getPx(x, y) {
+  x = x | 0; y = y | 0;
+  if (x >= 0 && x < W && y >= 0 && y < H) return buf[y * W + x];
+  return 0;
+}
+function dither(x, y, c1, c2, t) {
+  // t in [0,1]: 0 -> c1, 1 -> c2
+  if (t <= 0) return c1;
+  if (t >= 1) return c2;
+  const threshold = (BAYER4[(y & 3)][(x & 3)] + 0.5) / 16.0;
+  return t > threshold ? c2 : c1;
+}
+function pxDither(x, y, c1, c2, t) {
+  px(x, y, dither(x, y, c1, c2, t));
+}
+function rect(x, y, w, h, c) {
+  for (let j = y | 0; j < (y + h) | 0; j++)
+    for (let i = x | 0; i < (x + w) | 0; i++) px(i, j, c);
+}
+function rectDither(x, y, w, h, c1, c2, t) {
+  for (let j = y | 0; j < (y + h) | 0; j++)
+    for (let i = x | 0; i < (x + w) | 0; i++) pxDither(i, j, c1, c2, t);
+}
+function line(x0, y0, x1, y1, c) {
+  x0 |= 0; y0 |= 0; x1 |= 0; y1 |= 0;
+  let dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+  let dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  while (true) {
+    px(x0, y0, c);
+    if (x0 === x1 && y0 === y1) break;
+    let e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+function fillPoly(pts, fn) {
+  let minY = H, maxY = 0;
+  for (const p of pts) {
+    if (p[1] < minY) minY = p[1];
+    if (p[1] > maxY) maxY = p[1];
+  }
+  minY = Math.max(0, Math.floor(minY));
+  maxY = Math.min(H - 1, Math.ceil(maxY));
+  for (let y = minY; y <= maxY; y++) {
+    const xs = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      if ((a[1] <= y && b[1] > y) || (b[1] <= y && a[1] > y)) {
+        xs.push(a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
+      }
+    }
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i < xs.length; i += 2) {
+      const x0 = Math.max(0, Math.ceil(xs[i]));
+      const x1 = Math.min(W - 1, Math.floor(xs[i + 1]));
+      for (let x = x0; x <= x1; x++) {
+        const col = typeof fn === 'function' ? fn(x, y) : fn;
+        if (col !== null && col !== undefined) px(x, y, col);
+      }
+    }
+  }
+}
+function fillEllipse(cx, cy, rx, ry, fn) {
+  const x0 = Math.max(0, Math.floor(cx - rx));
+  const x1 = Math.min(W - 1, Math.ceil(cx + rx));
+  const y0 = Math.max(0, Math.floor(cy - ry));
+  const y1 = Math.min(H - 1, Math.ceil(cy + ry));
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const dx = (x - cx) / rx, dy = (y - cy) / ry;
+      if (dx * dx + dy * dy <= 1.0) {
+        const col = typeof fn === 'function' ? fn(x, y, dx, dy) : fn;
+        if (col !== null && col !== undefined) px(x, y, col);
+      }
+    }
+  }
+}
+
+// =========================================================================
+// 1. 房间墙面背景：从左冷灰蓝(窗外天光)平滑抖动过渡到右暖琥珀(台灯漫射)
+// =========================================================================
+const lampX = 266, lampY = 82;
+for (let y = 0; y < H; y++) {
+  for (let x = 0; x < W; x++) {
+    const distLamp = Math.hypot((x - lampX) * 0.9, (y - lampY) * 1.15);
+    const coolInfluence = Math.max(0, 1 - x / 170);
+    // 墙面暖冷色温渐变
+    if (distLamp < 34) {
+      pxDither(x, y, 16, 15, distLamp / 34);
+    } else if (distLamp < 72) {
+      pxDither(x, y, 15, 14, (distLamp - 34) / 38);
+    } else if (distLamp < 118) {
+      pxDither(x, y, 14, 13, (distLamp - 72) / 46);
+    } else if (coolInfluence > 0.35) {
+      pxDither(x, y, 2, 1, Math.min(1, (y / 140) * 0.6 + (1 - coolInfluence) * 0.3));
+    } else {
+      pxDither(x, y, 13, 2, Math.min(1, (distLamp - 118) / 85));
+    }
+  }
+}
+// 柔和墙裙护墙板与踢脚线 (冷暖双侧分明)
+for (let y = 122; y < 180; y++) {
+  for (let x = 0; x < W; x++) {
+    const d = Math.hypot(x - 255, y - 105);
+    if (y === 122) px(x, y, x < 145 ? 1 : 9);
+    else if (y === 123) px(x, y, x < 145 ? 3 : 11);
+    else pxDither(x, y, x < 130 ? 0 : 8, x < 130 ? 1 : 9, Math.max(0, 1 - d / 160));
+  }
+}
+// 地板区域与左侧窗外冷天光斜射地板反光
+for (let y = 124; y < 180; y++) {
+  for (let x = 0; x < 120; x++) {
+    const beam = (x > 16 + (y - 124) * 0.45) && (x < 98 + (y - 124) * 0.45);
+    const plank = (y % 9 === 0) ? 0 : null;
+    if (plank !== null) px(x, y, 0);
+    else if (beam) pxDither(x, y, 1, 2, Math.max(0, 0.72 - (y - 124) / 70));
+    else pxDither(x, y, 0, 1, 0.25);
+  }
+}
+
+// =========================================================================
+// 2. 窗外冷现实：雨雾蓝调时刻城市、云层、远楼、水塔、电线与远窗微光
+// =========================================================================
+const WX = 18, WY = 12, WW = 104, WH = 104;
+// 天空三段 Bayer 抖动渐变 (5 雾灰蓝 -> 4 天光蓝 -> 3 暮色蓝)
+for (let y = WY; y < WY + WH; y++) {
+  const t = (y - WY) / WH;
+  for (let x = WX; x < WX + WW; x++) {
+    if (t < 0.38) pxDither(x, y, 3, 4, t / 0.38);
+    else if (t < 0.72) pxDither(x, y, 4, 5, (t - 0.38) / 0.34);
+    else pxDither(x, y, 5, 4, (t - 0.72) / 0.28);
+  }
+}
+// 几抹柔软的低云
+const clouds = [
+  [40, 28, 18, 4], [52, 26, 14, 4], [90, 36, 20, 4], [104, 34, 12, 3], [68, 46, 16, 3]
+];
+for (const [cx, cy, rx, ry] of clouds) {
+  fillEllipse(cx, cy, rx, ry, (x, y, dx, dy) => {
+    if (x < WX || x >= WX + WW || y < WY || y >= WY + WH) return null;
+    return dy < 0.1 ? 6 : dither(x, y, 6, 5, (dy + 0.3) * 1.1);
+  });
+}
+
+// 远景淡雾楼群 (色号 3/2)
+const farBldgs = [
+  [18, 62, 16, 54], [32, 54, 14, 62], [44, 66, 18, 50], [60, 50, 15, 66],
+  [73, 58, 17, 58], [88, 48, 16, 68], [102, 60, 20, 56]
+];
+for (const [bx, by, bw, bh] of farBldgs) {
+  for (let y = by; y < Math.min(WY + WH, by + bh); y++) {
+    for (let x = Math.max(WX, bx); x < Math.min(WX + WW, bx + bw); x++) {
+      pxDither(x, y, 3, 2, (y - by) / 55);
+    }
+  }
+  // 屋顶水箱/天线
+  if (bw >= 15) {
+    rect(bx + 4, by - 4, 5, 4, 2);
+    line(bx + 11, by - 7, bx + 11, by, 2);
+  }
+}
+
+// 近景老居民楼剪影 (色号 1/0) + 屋顶坡面 + 星星点点暖米黄小窗
+const nearBldgs = [
+  [18, 74, 24, 42, true], [40, 80, 20, 36, false], [58, 68, 22, 48, true],
+  [78, 78, 22, 38, false], [98, 70, 24, 46, true]
+];
+for (const [bx, by, bw, bh, pitched] of nearBldgs) {
+  if (pitched) {
+    fillPoly([[bx, by], [bx + bw / 2, by - 7], [bx + bw, by]], (x, y) =>
+      x >= WX && x < WX + WW ? (x < bx + bw / 2 ? 1 : 0) : null
+    );
+  }
+  for (let y = by; y < WY + WH; y++) {
+    for (let x = Math.max(WX, bx); x < Math.min(WX + WW, bx + bw); x++) {
+      px(x, y, x > bx + bw - 4 ? 0 : 1);
+    }
+  }
+  // 几扇温暖的远窗灯火 (克制稀疏，非霓虹！)
+  for (let wy = by + 5; wy < WY + WH - 6; wy += 7) {
+    for (let wx = bx + 3; wx < bx + bw - 5; wx += 5) {
+      const r = rnd();
+      if (r < 0.24 && wx >= WX && wx + 2 < WX + WW) {
+        rect(wx, wy, 2, 3, r < 0.08 ? 16 : 15);
+      } else if (r < 0.45 && wx >= WX && wx + 2 < WX + WW) {
+        rect(wx, wy, 2, 3, 2);
+      }
+    }
+  }
+}
+
+// 窗外斜跨电线与电线杆 (极细 1px 城市怀旧感)
+line(30, 56, 30, 115, 0);
+line(26, 60, 34, 60, 0);
+line(27, 64, 33, 64, 0);
+for (let x = WX; x < WX + WW; x++) {
+  const sag1 = Math.round(60 + Math.sin((x - 18) / 104 * Math.PI) * 7 + (x - 18) * 0.08);
+  const sag2 = Math.round(65 + Math.sin((x - 18) / 104 * Math.PI) * 9 + (x - 18) * 0.06);
+  if (sag1 < WY + WH) px(x, sag1, 0);
+  if (sag2 < WY + WH) px(x, sag2, 1);
+}
+
+// 细密斜雨丝 (克制透明感)
+for (let i = 0; i < 42; i++) {
+  const rx = WX + Math.floor(rnd() * (WW - 4));
+  const ry = WY + Math.floor(rnd() * (WH - 10));
+  const len = 3 + Math.floor(rnd() * 4);
+  for (let k = 0; k < len; k++) {
+    if (rx - Math.floor(k / 2) >= WX && ry + k < WY + WH) {
+      pxDither(rx - Math.floor(k / 2), ry + k, getPx(rx - Math.floor(k / 2), ry + k), 6, 0.45);
+    }
+  }
+}
+
+// =========================================================================
+// 3. 老式木窗框、半开纱帘、窗台、绿萝盆栽与叠放旧书
+// =========================================================================
+// 窗框外槽与冷天光边缘
+rect(WX - 4, WY - 4, WW + 8, 4, 8);
+rect(WX - 4, WY - 4, 4, WH + 8, 8);
+rect(WX + WW, WY - 4, 4, WH + 8, 9);
+rect(WX - 2, WY - 2, WW + 4, 2, 2); // 顶部内槽冷光
+rect(WX - 2, WY, 2, WH, 3);        // 左侧内槽冷光
+// 十字窗棂
+rect(WX + 50, WY, 3, WH, 8);
+px(WX + 50, WY, 2);
+for (let y = WY; y < WY + WH; y++) px(WX + 50, y, 2);
+rect(WX, WY + 56, WW, 3, 8);
+for (let x = WX; x < WX + WW; x++) px(x, WY + 56, 3);
+
+// 窗框右侧被微风吹起的轻薄白蓝纱帘 (使用 Bayer 抖动呈现半透明)
+fillPoly([
+  [WX + WW - 18, WY], [WX + WW, WY], [WX + WW, WY + WH - 2],
+  [WX + WW - 26, WY + WH - 6], [WX + WW - 31, WY + 74], [WX + WW - 22, WY + 40]
+], (x, y) => {
+  const fold = Math.sin((x - (WX + WW - 30)) * 0.45 + y * 0.05);
+  const bg = getPx(x, y);
+  const curtainCol = x > WX + WW - 9 ? 16 : (fold > 0 ? 6 : 5);
+  return dither(x, y, bg, curtainCol, fold > 0 ? 0.72 : 0.55);
+});
+// 窗帘顶部挂钩横杆
+rect(WX - 7, WY - 6, WW + 16, 2, 7);
+for (let x = WX - 5; x < WX + WW + 8; x += 6) px(x, WY - 5, 26);
+
+// 窗台 (冷天光在上表面，暖色暗面在下沿)
+rect(WX - 8, WY + WH, WW + 16, 5, 9);
+rect(WX - 8, WY + WH, WW + 16, 2, 4); // 冷天光反射在窗台面
+rect(WX - 6, WY + WH + 5, WW + 12, 3, 7);
+
+// 窗台左侧：叠放的三本旧书
+rect(22, 111, 22, 5, 2); rect(23, 112, 20, 3, 16); rect(22, 111, 2, 5, 1);
+rect(24, 107, 19, 4, 23); rect(25, 108, 17, 2, 14);
+rect(21, 103, 17, 4, 19); rect(22, 104, 15, 2, 21);
+
+// 窗台右侧：红陶花盆 + 垂落绿萝 (叶丛像素簇)
+fillPoly([[92, 104], [108, 104], [105, 116], [95, 116]], (x, y) => x > 102 ? 12 : (x < 96 ? 9 : 23));
+rect(91, 102, 18, 3, 23); rect(102, 102, 7, 2, 14);
+const leaves = [
+  [95, 99, 6, 4], [103, 97, 7, 4], [100, 93, 6, 4], [91, 102, 5, 3],
+  [109, 101, 6, 3], [88, 107, 4, 3], [86, 113, 4, 3], [84, 120, 3, 3],
+  [112, 106, 4, 3], [114, 112, 4, 3], [116, 119, 3, 3], [106, 91, 5, 3]
+];
+for (const [lx, ly, rx, ry] of leaves) {
+  fillEllipse(lx, ly, rx, ry, (x, y, dx, dy) => {
+    if (dx > 0.25 && dy < 0.2) return 22;
+    if (dy < 0.15) return 21;
+    return dy > 0.55 ? 19 : 20;
+  });
+}
+
+// =========================================================================
+// 4. 墙面细节：手写乐谱草稿纸、复古照片贴纸、墙角木书架/磁带架
+// =========================================================================
+// 墙上贴的三张微斜草稿纸与拍立得 (位置 X: 140..220, Y: 28..76)
+function drawWallPaper(x0, y0, w, h, hasPhoto) {
+  // 微弱阴影
+  rect(x0 + 1, y0 + 1, w, h, 8);
+  rect(x0, y0, w, h, 16);
+  rect(x0, y0, w, 1, 17);
+  // 顶部美纹纸胶带
+  rect(x0 + Math.floor(w / 2) - 3, y0 - 1, 6, 2, 14);
+  if (hasPhoto) {
+    rect(x0 + 2, y0 + 2, w - 4, h - 6, 3);
+    rect(x0 + 2, y0 + h - 9, w - 4, 5, 1);
+    rect(x0 + 5, y0 + 4, 4, 4, 16); // 夕阳小点
+  } else {
+    // 简化五线谱像素线条
+    for (let ly = y0 + 4; ly < y0 + h - 2; ly += 4) {
+      line(x0 + 2, ly, x0 + w - 3, ly, 13);
+      if (ly % 8 === 0) px(x0 + 5 + (ly % 7), ly - 1, 8);
+    }
+  }
+}
+drawWallPaper(142, 34, 18, 22, false);
+drawWallPaper(164, 26, 16, 20, true);
+drawWallPaper(184, 36, 20, 24, false);
+
+// 右上背景木搁板 + 复古磁带盒与黑胶
+rect(218, 34, 86, 4, 8);
+rect(218, 34, 86, 1, 12);
+rect(226, 38, 3, 6, 7); rect(292, 38, 3, 6, 7);
+// 搁板上的唱片/书/磁带盒
+const shelfItems = [
+  [222, 16, 5, 18, 2], [228, 18, 4, 16, 23], [233, 15, 5, 19, 11],
+  [239, 19, 4, 15, 20], [244, 17, 5, 17, 14], [252, 22, 16, 12, 9],
+  [272, 20, 4, 14, 1], [277, 18, 5, 16, 12], [283, 21, 5, 13, 23]
+];
+for (const [sx, sy, sw, sh, sc] of shelfItems) {
+  rect(sx, sy, sw, sh, sc);
+  line(sx, sy, sx, sy + sh - 1, 7);
+  px(sx + 1, sy + 2, 16);
+}
+
+// =========================================================================
+// 5. 实木创作书桌 (透视斜角 + 桌面暖光池抖动 + 木纹肌理)
+// =========================================================================
+const deskTopY = 114;
+// 桌面透视四边形
+fillPoly([[116, deskTopY], [320, deskTopY], [320, 154], [96, 154]], (x, y) => {
+  const d = Math.hypot((x - 252) * 0.72, (y - 126) * 1.45);
+  // 细腻木纹横线
+  const grain = ((y * 7 + Math.floor(x / 18)) % 9 === 0) ? -1 : 0;
+  let c;
+  if (d < 32) c = dither(x, y, 16, 15, d / 32);
+  else if (d < 62) c = dither(x, y, 15, 12, (d - 32) / 30);
+  else if (d < 105) c = dither(x, y, 12, 11, (d - 62) / 43);
+  else if (d < 150) c = dither(x, y, 11, 10, (d - 105) / 45);
+  else c = dither(x, y, 10, 9, Math.min(1, (d - 150) / 45));
+  if (grain < 0 && c > 8 && c <= 12) c--;
+  return c;
+});
+// 桌面厚度前缘与桌腿
+rect(96, 154, 224, 6, 8);
+rect(96, 154, 224, 1, 11);
+for (let x = 200; x < 310; x++) pxDither(x, 154, 11, 15, Math.max(0, 1 - Math.abs(x - 256) / 60));
+// 桌底暗部与抽屉轮廓
+rect(104, 160, 10, 20, 7);
+rect(114, 160, 206, 20, 8);
+rect(256, 163, 56, 14, 9);
+rect(257, 164, 54, 12, 8);
+rect(280, 168, 8, 2, 14); // 抽屉铜拉手
+
+// =========================================================================
+// 6. 木吉他 (斜靠在左侧桌角与凳旁，冷暖双侧受光！)
+// =========================================================================
+// 琴颈与琴头 (微斜向右上方)
+fillPoly([[108, 82], [114, 82], [116, 118], [110, 118]], (x, y) => x < 110 ? 7 : (x > 113 ? 12 : 9));
+// 琴头与调音钮
+rect(107, 73, 8, 10, 8);
+rect(108, 74, 6, 8, 9);
+for (let ty = 75; ty <= 81; ty += 3) {
+  px(105, ty, 27); px(106, ty, 26);
+  px(115, ty, 27); px(116, ty, 26);
+}
+// 吉他厚侧板阴影 (贴合箱体左侧边缘，带微弱窗外冷蓝反光)
+fillEllipse(103, 150, 5, 13, (x, y, dx) => dx < -0.35 ? 2 : 8);
+// 吉他箱体 (经典葫芦形：上胸+下腹，自然收腰)
+fillEllipse(112, 130, 13, 10, (x, y, dx, dy) => {
+  if (dx * dx + dy * dy > 0.85) return dx > 0.3 ? 14 : 7;
+  if (dx > 0.45) return 15;
+  if (dx > 0.0) return 12;
+  return dx < -0.5 ? 9 : 11;
+});
+fillEllipse(113, 150, 18, 14, (x, y, dx, dy) => {
+  if (dx * dx + dy * dy > 0.88) return dx > 0.4 ? 15 : (dx < -0.45 ? 2 : 7);
+  if (dx > 0.55) return 15;
+  if (dx > 0.1) return 12;
+  return dx < -0.55 ? 9 : 11;
+});
+// 吉他音孔、玫瑰花圈与琴码
+fillEllipse(113, 134, 5, 5, 14);
+fillEllipse(113, 134, 4, 4, 7);
+rect(107, 146, 12, 3, 8);
+rect(109, 147, 8, 1, 17); // 琴码弦枕
+// 细弦 (4条 1px 清晰像素线)
+for (let s = 0; s < 4; s++) {
+  line(110 + s * 2, 82, 110 + s * 2, 146, s === 3 ? 16 : 26);
+}
+
+// =========================================================================
+// 7. 主角“作曲家” (侧背3/4视角伏案，橄榄绿针织开衫，暖光勾勒轮廓)
+// =========================================================================
+// 旧木凳
+rect(134, 146, 34, 4, 9);
+rect(134, 146, 34, 1, 11);
+line(138, 150, 134, 179, 8); line(139, 150, 135, 179, 7);
+line(162, 150, 166, 179, 8); line(163, 150, 167, 179, 7);
+rect(137, 164, 27, 2, 8);
+
+// 裤子与坐姿下身
+fillPoly([[134, 132], [176, 134], [174, 152], [134, 148]], (x, y) => x < 148 ? 0 : 1);
+
+// 躯干：修长微前倾的橄榄绿针织开衫 (更自然的肩背曲线，左冷暗、右受台灯金暖高光)
+fillPoly([
+  [139, 98], [156, 90], [174, 96], [181, 113], [174, 136], [137, 135], [133, 116]
+], (x, y) => {
+  const lit = (x - 136) / 45;
+  const knit = ((x + y) & 1) === 0 ? 0.07 : -0.05;
+  if (x >= 178 && y < 118) return 15; // 暖金轮廓边光
+  if (lit + knit > 0.72) return 22;
+  if (lit + knit > 0.45) return 21;
+  if (lit + knit > 0.18) return 20;
+  return 19;
+});
+// 内搭米白旧衬衫领口
+fillPoly([[155, 89], [167, 91], [163, 97], [154, 95]], 17);
+// 右臂伸向桌面写乐谱 (清晰肩肘折线)
+fillPoly([
+  [167, 102], [182, 115], [195, 125], [189, 129], [173, 121], [161, 112]
+], (x, y) => y < 116 ? 22 : (y < 122 ? 21 : 20));
+// 右手与握着的铅笔
+fillEllipse(196, 126, 4, 3, (x, y, dx, dy) => dy < 0 ? 24 : 25);
+line(196, 125, 206, 129, 15);
+px(207, 129, 7); // 笔尖
+
+// 颈部与微侧头部的3/4轮廓
+rect(157, 84, 7, 8, 25);
+rect(161, 84, 3, 7, 24);
+// 脸部侧颊与微挺鼻梁 (更柔和清瘦的轮廓)
+fillEllipse(163, 75, 9, 10, (x, y, dx, dy) => {
+  if (dx > 0.3) return 24;
+  return 25;
+});
+px(172, 76, 24); px(172, 77, 24); // 鼻梁小点
+// 耳朵与细框眼镜
+fillEllipse(156, 77, 2, 3, 24);
+px(156, 77, 25);
+line(164, 75, 172, 75, 7);
+rect(167, 74, 4, 3, 7);
+rect(168, 75, 2, 1, 17);
+// 蓬松微卷的深棕黑头发 (自然弯曲边光，无横条色块)
+fillPoly([
+  [149, 74], [151, 63], [160, 59], [171, 61], [175, 68], [171, 71],
+  [165, 69], [159, 73], [157, 81], [152, 83]
+], (x, y) => {
+  if (x > 168 && y >= 62 && y <= 69) return 10; // 右缘柔和暖反光
+  if (x > 164 && y < 64) return 9;
+  return (x + y) % 5 === 0 ? 8 : 7;
+});
+px(174, 66, 8); px(175, 69, 7); px(149, 77, 7); px(150, 81, 8);
+
+// =========================================================================
+// 8. 桌面核心叙事道具：手写乐谱本、揉皱纸团、复古卡带机与磁带、节拍器、热茶杯
+// =========================================================================
+// (A) 摊开的乐谱本 (X: 194..234, Y: 124..142)
+fillPoly([[192, 128], [230, 124], [236, 139], [198, 144]], 9); // 投影
+fillPoly([[191, 126], [229, 122], [235, 137], [197, 142]], (x, y) => x > 214 ? 17 : 16);
+line(211, 124, 217, 139, 12); // 中缝
+// 乐谱横线与音符小点
+for (let r = 0; r < 4; r++) {
+  line(196 + r, 129 + r * 3, 209 + r, 127 + r * 3, 13);
+  line(215 + r, 127 + r * 3, 228 + r, 125 + r * 3, 13);
+}
+px(202, 128, 7); px(206, 131, 7); px(221, 129, 7); px(225, 127, 7);
+
+// 揉皱的草稿纸团 (2颗)
+fillEllipse(185, 142, 4, 3, (x, y, dx, dy) => dy < 0 ? 17 : (dx < 0 ? 14 : 15));
+fillEllipse(244, 144, 3, 3, (x, y, dx, dy) => dy < 0 ? 16 : 12);
+
+// (B) 复古 80 年代卡带机 (X: 214..250, Y: 103..120)
+rect(215, 118, 36, 4, 8); // 底座投影
+rect(214, 103, 36, 16, 26); // 银灰机身
+rect(214, 103, 36, 2, 27);  // 顶边高光
+rect(248, 103, 2, 16, 13);  // 右侧暗边
+rect(214, 103, 36, 1, 16);  // 台灯暖反光顶边
+// 顶部按键排
+for (let k = 0; k < 5; k++) {
+  rect(217 + k * 5, 101, 3, 2, k === 1 ? 23 : 27);
+}
+// 卡带仓与透明窗 + 两个转动卷轴
+rect(218, 107, 20, 9, 7);
+rect(219, 108, 18, 7, 1);
+rect(222, 110, 3, 3, 17); px(223, 111, 7); // 左轴
+rect(231, 110, 3, 3, 17); px(232, 111, 7); // 右轴
+rect(225, 111, 6, 1, 9); // 磁带条
+// 右侧扬声器点阵格栅
+for (let sy = 107; sy <= 116; sy += 2)
+  for (let sx = 240; sx <= 246; sx += 2) px(sx, sy, 7);
+// 桌旁散落的一盒磁带 + 绕出来的棕黑磁带丝带
+rect(236, 128, 14, 9, 8);
+rect(237, 129, 12, 4, 23); // 复古红贴纸
+rect(239, 134, 8, 2, 16);
+px(240, 134, 7); px(245, 134, 7);
+// 卷曲丝带
+line(250, 134, 255, 136, 7); line(255, 136, 253, 140, 7);
+line(253, 140, 259, 142, 7); line(259, 142, 263, 139, 8);
+
+// (C) 木质经典三角形节拍器 (X: 256..270, Y: 96..119) — “孤独是个节拍”
+fillPoly([[256, 119], [270, 119], [265, 97], [261, 97]], (x, y) => x > 265 ? 12 : (x < 259 ? 8 : 10));
+fillPoly([[259, 116], [267, 116], [264, 100], [262, 100]], 16); // 中央刻度板
+for (let my = 102; my <= 114; my += 2) px(263, my, 9);
+// 微斜的金属节拍摆针 + 游锤
+line(263, 116, 267, 101, 7);
+rect(265, 105, 3, 2, 15);
+rect(255, 118, 16, 2, 7);
+
+// (D) 粗陶马克杯 + 袅袅热气 (X: 280..294, Y: 126..139)
+fillEllipse(287, 139, 7, 2, 8); // 杯底投影
+rect(281, 127, 11, 12, 23);
+rect(281, 127, 4, 12, 9);  // 左侧背光
+rect(289, 127, 3, 12, 14); // 右侧亮边
+rect(292, 129, 3, 6, 23); px(293, 130, 15); px(293, 131, 15); px(293, 132, 15); // 杯柄
+fillEllipse(286, 127, 5, 2, 17); // 杯口
+fillEllipse(286, 127, 4, 1, 8);  // 茶水
+// 像素热气丝 (两缕轻微曲线，抖动半透明)
+const steamPts = [[285,124],[284,122],[285,120],[286,118],[285,116],[284,114],[288,123],[289,121],[288,119],[287,117]];
+for (const [sx, sy] of steamPts) pxDither(sx, sy, getPx(sx, sy), 18, 0.55);
+
+// =========================================================================
+// 9. 老式黄铜鹅颈台灯 + 圆锥暖光束 + 浮尘光点
+// =========================================================================
+// 柔光圆锥叠加 (使用 Bayer 抖动轻度提亮桌面与空气中的暖雾，不破坏线条)
+fillPoly([[256, 86], [284, 86], [318, 142], [202, 142]], (x, y) => {
+  const cur = getPx(x, y);
+  const ty = (y - 86) / 56;
+  const alpha = Math.max(0, 0.24 * (1 - ty * 0.72));
+  // 仅在抖动命中时将较暗暖色调柔和提亮一档
+  const thr = (BAYER4[y & 3][x & 3] + 0.5) / 16.0;
+  if (alpha > thr) {
+    if (cur === 14) return 15;
+    if (cur === 15) return 16;
+    if (cur === 12) return 14;
+    if (cur === 11) return 12;
+    if (cur === 13) return 14;
+  }
+  return null;
+});
+
+// 台灯底座 (右侧 X: 288..310, Y: 118..123)
+fillEllipse(299, 121, 11, 3, (x, y, dx, dy) => dy < 0 ? 15 : 9);
+fillEllipse(299, 119, 8, 2, 14);
+// 弯曲黄铜鹅颈灯杆
+const neck = [
+  [299, 118], [301, 108], [302, 95], [299, 82], [292, 74], [282, 72], [274, 76]
+];
+for (let i = 0; i < neck.length - 1; i++) {
+  line(neck[i][0], neck[i][1], neck[i+1][0], neck[i+1][1], 14);
+  line(neck[i][0] + 1, neck[i][1], neck[i+1][0] + 1, neck[i+1][1], 9);
+}
+// 经典墨绿复古灯罩 (带暖金边缘与亮白灯泡口)
+fillPoly([[263, 74], [282, 74], [288, 86], [255, 86]], (x, y) => {
+  if (y === 85) return 15;
+  if (x > 276) return 21;
+  if (x < 264) return 19;
+  return 20;
+});
+fillEllipse(271, 86, 15, 3, 17);
+fillEllipse(271, 86, 9, 2, 18); // 灯泡核心
+
+// 光束中飘浮的 1px 温暖浮尘
+const motes = [[248,96],[262,102],[276,94],[238,108],[285,106],[252,114],[228,118],[274,112],[292,98]];
+for (const [mx, my] of motes) px(mx, my, 18);
+
+// =========================================================================
+// 10. 将 320x180 严格索引缓冲写入离屏画布，再整数倍 ×6 无平滑放大至 1920x1080
+// =========================================================================
+const off = document.createElement('canvas');
+off.width = W; off.height = H;
+const octx = off.getContext('2d');
+const img = octx.createImageData(W, H);
+const d = img.data;
+for (let i = 0; i < W * H; i++) {
+  const c = PAL[buf[i]];
+  d[i * 4] = c[0];
+  d[i * 4 + 1] = c[1];
+  d[i * 4 + 2] = c[2];
+  d[i * 4 + 3] = 255;
+}
+octx.putImageData(img, 0, 0);
+
+const out = document.getElementById('out');
+const ctx = out.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+ctx.drawImage(off, 0, 0, 1920, 1080);
+</script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>《作曲家》MV 1080p 渲染播放器</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 1920px; height: 1080px; background: #141110; overflow: hidden; }
+    #mvCanvas { display: block; width: 1920px; height: 1080px; }
+  </style>
+</head>
+<body>
+  <canvas id="mvCanvas" width="1920" height="1080"></canvas>
+  <script src="./character.js"></script>
+  <script src="./mv_timeline.js"></script>
+  <script src="./mv_engine.js"></script>
+  <script>
+    (function () {
+      const canvas = document.getElementById('mvCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      let ready = false;
+
+      window.initMV = async function () {
+        if (ready) return { totalFrames: window.MVTimeline.TOTAL_FRAMES };
+        await window.MVCharacter.preloadAssets('./assets');
+        const srtResp = await fetch('./lyrics.srt');
+        const srtText = await srtResp.text();
+        const cues = window.MVTimeline.parseSRT(srtText);
+        window.MVEngine.setLyricCues(cues);
+        ready = true;
+        return { totalFrames: window.MVTimeline.TOTAL_FRAMES, lyricCount: cues.length };
+      };
+
+      window.renderFrame = function (frameIdx) {
+        window.MVEngine.renderFrame(ctx, frameIdx);
+      };
+
+      window.renderTime = function (timeSec) {
+        window.MVEngine.renderAtTime(ctx, timeSec);
+      };
+
+      // High-speed streaming worker loop: renders [startFrame..endFrame) and POSTs binary JPEG to local Node pipe server!
+      window.runWorkerSegment = async function (workerId, startFrame, endFrame, quality = 0.94) {
+        await window.initMV();
+        for (let f = startFrame; f < endFrame; f++) {
+          window.MVEngine.renderFrame(ctx, f);
+          const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', quality));
+          const resp = await fetch(`/frame?w=${workerId}&f=${f}`, { method: 'POST', body: blob });
+          if (!resp.ok) throw new Error(`Frame POST failed w=${workerId} f=${f}: ${resp.status}`);
+        }
+        await fetch(`/done?w=${workerId}`, { method: 'POST' });
+        return { workerId, rendered: endFrame - startFrame };
+      };
+
+      // Auto-start if launched with URL params ?worker=0&start=0&end=100
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.has('worker')) {
+        const w = Number(sp.get('worker'));
+        const s = Number(sp.get('start'));
+        const e = Number(sp.get('end'));
+        window.runWorkerSegment(w, s, e).catch(err => {
+          fetch(`/err?w=${w}`, { method: 'POST', body: String(err) });
+        });
+      } else if (sp.has('qc')) {
+        // QC multi-frame batch capture mode: fetches list of times from /qc-list and POSTs PNGs to /qc-frame!
+        (async () => {
+          try {
+            await window.initMV();
+            const list = await (await fetch('/qc-list')).json();
+            for (let i = 0; i < list.length; i++) {
+              window.MVEngine.renderAtTime(ctx, list[i].t);
+              const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.94));
+              await fetch(`/qc-frame?i=${i}`, { method: 'POST', body: blob });
+            }
+            await fetch('/qc-done', { method: 'POST' });
+          } catch (err) {
+            fetch('/err?w=qc', { method: 'POST', body: String(err) });
+          }
+        })();
+      }
+    })();
+  </script>
+</body>
+</html>

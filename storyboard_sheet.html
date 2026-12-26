@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>《作曲家》MV 77 镜关键帧分镜总览 (storyboard.png)</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { background: #F4ECE0; overflow: hidden; }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="sheet"></canvas>
+  <script src="./character.js"></script>
+  <script src="./mv_scenes.js"></script>
+  <script>
+    (async function () {
+      await window.MVCharacter.preloadAssets('./assets');
+      const params = new URLSearchParams(window.location.search);
+      const partParam = params.get('part'); // '0', '1', '2', '3', or null (all)
+
+      const COLS = 7;
+      const PW = 480, PH = 270; // 1920x1080 / 4 exact 16:9!
+      const CAP_TOP = 30;
+      const CAP_BOT = 34;
+      const CARD_H = CAP_TOP + PH + CAP_BOT;
+      const GAP_X = 20, GAP_Y = 22;
+      const PAD_X = 40, PAD_Y = 28;
+      const HEADER_H = 112;
+
+      const BANDS = [
+        { startRow: 0, endRow: 2, hasHeader: true },   // Rows 0..2 (S01-S21)
+        { startRow: 3, endRow: 5, hasHeader: false },  // Rows 3..5 (S22-S42)
+        { startRow: 6, endRow: 8, hasHeader: false },  // Rows 6..8 (S43-S63)
+        { startRow: 9, endRow: 10, hasHeader: false }  // Rows 9..10 (S64-S77)
+      ];
+
+      let startRow = 0, endRow = 10, hasHeader = true;
+      if (partParam !== null && BANDS[Number(partParam)]) {
+        const b = BANDS[Number(partParam)];
+        startRow = b.startRow; endRow = b.endRow; hasHeader = b.hasHeader;
+      }
+
+      const rowCount = endRow - startRow + 1;
+      const totalW = PAD_X * 2 + COLS * PW + (COLS - 1) * GAP_X; // 3560
+      const topOffset = hasHeader ? HEADER_H + 12 : PAD_Y * 0.5;
+      const totalH = Math.round(topOffset + rowCount * CARD_H + (rowCount - 1) * GAP_Y + PAD_Y);
+
+      const canvas = document.getElementById('sheet');
+      canvas.width = totalW;
+      canvas.height = totalH;
+      const ctx = canvas.getContext('2d');
+
+      // Warm paper drafting board backdrop
+      ctx.fillStyle = '#F4ECE0';
+      ctx.fillRect(0, 0, totalW, totalH);
+
+      // Subtle paper grain dots
+      ctx.fillStyle = 'rgba(92, 70, 48, 0.045)';
+      for (let y = 8; y < totalH; y += 16) {
+        for (let x = 8; x < totalW; x += 16) {
+          ctx.fillRect(x, y, 2, 2);
+        }
+      }
+
+      if (hasHeader) {
+        ctx.fillStyle = '#231A16';
+        ctx.fillRect(0, 0, totalW, HEADER_H);
+        ctx.fillStyle = '#D9643A';
+        ctx.fillRect(0, HEADER_H - 6, totalW, 6);
+
+        ctx.fillStyle = '#FAF2E3';
+        ctx.font = 'bold 42px "Microsoft YaHei", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('《作曲家》MV 77 镜关键帧分镜草图总览  ·  STORYBOARD OVERVIEW (S01–S77)', PAD_X, 56);
+
+        ctx.fillStyle = '#E5C696';
+        ctx.font = '22px "Microsoft YaHei", sans-serif';
+        ctx.fillText('日系高颜值偶像立绘重构版 v2.0（主角5套全收集含碳纤维护甲 × 剧场版动漫底图 × 混合画风⑤撕纸分屏）｜ 105.00 BPM ｜ 虚线框为底部 120px 字幕安全区', PAD_X, 92);
+
+        // Legend pills on right
+        const legend = [
+          { tag: 'A 动作/视线', col: '#3B6A8C' },
+          { tag: 'B 撕纸破壁', col: '#C46835' },
+          { tag: 'C 物体匹配', col: '#4F7A5A' },
+          { tag: 'D 前景擦除', col: '#6E5A7A' },
+          { tag: 'E 节拍撞拍', col: '#C9382E' },
+          { tag: 'F 克制溶切(×3)', col: '#7A6855' }
+        ];
+        let lx = totalW - PAD_X;
+        ctx.font = 'bold 17px "Microsoft YaHei", sans-serif';
+        for (let i = legend.length - 1; i >= 0; i--) {
+          const item = legend[i];
+          const tw = ctx.measureText(item.tag).width + 24;
+          lx -= tw;
+          ctx.fillStyle = item.col;
+          ctx.beginPath(); ctx.roundRect(lx, 24, tw, 30, 6); ctx.fill();
+          ctx.fillStyle = '#FFF9EE'; ctx.textAlign = 'center';
+          ctx.fillText(item.tag, lx + tw / 2, 45);
+          lx -= 10;
+        }
+      }
+
+      const transColor = (t) => {
+        if (!t) return '#586573';
+        const c = t[0];
+        if (c === 'A') return '#3B6A8C';
+        if (c === 'B') return '#C46835';
+        if (c === 'C') return '#4F7A5A';
+        if (c === 'D') return '#6E5A7A';
+        if (c === 'E') return '#C9382E';
+        if (c === 'F') return '#7A6855';
+        return '#4B5866';
+      };
+
+      const { SHOTS, renderShot } = window.MVScenes;
+
+      for (let r = startRow; r <= endRow; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const idx = r * COLS + c;
+          if (idx >= SHOTS.length) continue;
+          const shot = SHOTS[idx];
+          const cx = PAD_X + c * (PW + GAP_X);
+          const cy = Math.round(topOffset + (r - startRow) * (CARD_H + GAP_Y));
+
+          // Card shadow + paper border
+          ctx.save();
+          ctx.shadowColor = 'rgba(32, 22, 16, 0.16)';
+          ctx.shadowBlur = 10; ctx.shadowOffsetY = 4;
+          ctx.fillStyle = '#FFFDF9';
+          ctx.beginPath(); ctx.roundRect(cx - 4, cy - 4, PW + 8, CARD_H + 8, 8); ctx.fill();
+          ctx.restore();
+          ctx.strokeStyle = '#CFC1AE'; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.roundRect(cx - 4, cy - 4, PW + 8, CARD_H + 8, 8); ctx.stroke();
+
+          // Top metadata bar
+          ctx.fillStyle = '#2A211C';
+          ctx.fillRect(cx, cy, PW, CAP_TOP);
+
+          // Shot ID badge
+          const isKeyMoment = shot.singer.includes('★') || shot.shotType.includes('3D');
+          ctx.fillStyle = isKeyMoment ? '#D93B2B' : '#D98B38';
+          ctx.fillRect(cx, cy, 52, CAP_TOP);
+          ctx.fillStyle = '#FFFDF8'; ctx.font = 'bold 16px "Microsoft YaHei", sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText(shot.id, cx + 26, cy + 21);
+
+          // Timecode + Shot Type
+          ctx.fillStyle = '#F2E8D8'; ctx.font = '14px Consolas, monospace'; ctx.textAlign = 'left';
+          ctx.fillText(`${shot.start}–${shot.end}`, cx + 60, cy + 20);
+          ctx.fillStyle = '#D9C2A3'; ctx.font = 'bold 14px "Microsoft YaHei", sans-serif';
+          ctx.fillText(shot.shotType, cx + 196, cy + 20);
+
+          // Transition pill on top right
+          ctx.font = 'bold 13px "Microsoft YaHei", sans-serif';
+          const tw = Math.min(138, ctx.measureText(shot.trans).width + 14);
+          ctx.fillStyle = transColor(shot.trans);
+          ctx.beginPath(); ctx.roundRect(cx + PW - tw - 4, cy + 4, tw, 22, 4); ctx.fill();
+          ctx.fillStyle = '#FFFDF8'; ctx.textAlign = 'center';
+          ctx.fillText(shot.trans, cx + PW - tw / 2 - 4, cy + 19);
+
+          // Render actual 1920x1080 shot scaled 0.25x -> 480x270!
+          ctx.save();
+          ctx.translate(cx, cy + CAP_TOP);
+          ctx.scale(0.25, 0.25);
+          renderShot(ctx, idx, { showSafeZone: true, tNorm: 0.5 });
+          ctx.restore();
+
+          // Crisp border around artwork
+          ctx.strokeStyle = '#3B302A'; ctx.lineWidth = 1.5;
+          ctx.strokeRect(cx, cy + CAP_TOP, PW, PH);
+
+          // Bottom caption strip (Act + Singer + Lyric)
+          const by = cy + CAP_TOP + PH;
+          ctx.fillStyle = '#F7F0E4';
+          ctx.fillRect(cx, by, PW, CAP_BOT);
+
+          ctx.fillStyle = shot.singer.includes('李荣浩') ? '#9E2A22' : '#43586B';
+          ctx.font = 'bold 13px "Microsoft YaHei", sans-serif';
+          ctx.textAlign = 'left';
+          const singerShort = `${shot.act} · ${shot.singer}`;
+          ctx.fillText(singerShort, cx + 6, by + 15);
+
+          ctx.fillStyle = '#2B201A';
+          ctx.font = '13px "Microsoft YaHei", sans-serif';
+          const lyr = shot.lyric.length > 33 ? shot.lyric.slice(0, 33) + '…' : shot.lyric;
+          ctx.fillText(lyr, cx + 6, by + 30);
+        }
+      }
+
+      document.title = `READY_${totalW}x${totalH}`;
+    })();
+  </script>
+</body>
+</html>

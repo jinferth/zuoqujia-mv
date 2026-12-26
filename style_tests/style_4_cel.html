@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #26313c; }
+  canvas { display: block; width: 1920px; height: 1080px; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// =========================================================================
+// 《作曲家》卡② 样图 4：赛璐璐手绘动画风 (1920x1080)
+// 水粉手绘背景美术层 + 清晰手工暖墨线与硬边二分/三分赛璐璐阴影 + 胶片暖晕与颗粒
+// =========================================================================
+const W = 1920, H = 1080;
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let seed = 19980714;
+function rnd() {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+
+const INK = '#261C17';
+
+// 手绘水粉背景笔触辅助
+function gouacheDab(x, y, rx, ry, rot, col, alpha) {
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(rot);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = col;
+  ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+// 赛璐璐标准绘制器：基础平涂色 + 裁剪区内硬边阴影块 + 暖/冷边缘高光 + 暖炭黑墨线
+function celShape(drawPathFn, opts = {}) {
+  const {
+    base = '#888',
+    shadow = null,
+    shadowPathFn = null,
+    rim = null,
+    rimPathFn = null,
+    ink = INK,
+    inkW = 3.0,
+    lineJoin = 'round',
+  } = opts;
+
+  ctx.save();
+  drawPathFn();
+  ctx.fillStyle = base;
+  ctx.fill();
+
+  // 裁剪在形体内部绘制经典硬边赛璐璐阴影与反光
+  if (shadowPathFn || rimPathFn) {
+    ctx.save();
+    drawPathFn();
+    ctx.clip();
+    if (shadowPathFn && shadow) {
+      shadowPathFn();
+      ctx.fillStyle = shadow;
+      ctx.fill();
+    }
+    if (rimPathFn && rim) {
+      rimPathFn();
+      ctx.fillStyle = rim;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  if (ink && inkW > 0) {
+    drawPathFn();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = inkW;
+    ctx.lineJoin = lineJoin;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function polyPath(pts) {
+  return () => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+  };
+}
+
+// =========================================================================
+// PART A：手绘水粉背景美术层（BG Art — 柔和笔触、无硬黑线、景深微柔）
+// =========================================================================
+
+// 1. 房间墙面冷暖漫反射底色（左冷暮蓝灰 -> 右台灯暖金琥珀）
+const wallG = ctx.createRadialGradient(1610, 495, 60, 1460, 520, 1180);
+wallG.addColorStop(0.0, '#FBE2A4');
+wallG.addColorStop(0.28, '#E0B274');
+wallG.addColorStop(0.55, '#8B796A');
+wallG.addColorStop(0.78, '#54697B');
+wallG.addColorStop(1.0, '#364959');
+ctx.fillStyle = wallG;
+ctx.fillRect(0, 0, W, 760);
+
+// 背景水粉宽刷柔和大气晕染（消除生硬椭圆点感，营造细腻剧场版水粉墙面）
+for (let i = 0; i < 65; i++) {
+  const x = rnd() * W, y = rnd() * 750, r = 120 + rnd() * 210;
+  const warm = x > 920;
+  const rg = ctx.createRadialGradient(x, y, 10, x, y, r);
+  rg.addColorStop(0, warm ? (rnd()>0.5 ? 'rgba(248,208,136,0.09)' : 'rgba(196,144,86,0.07)') : (rnd()>0.5 ? 'rgba(108,134,156,0.08)' : 'rgba(56,76,94,0.08)'));
+  rg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = rg;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2); ctx.fill();
+}
+
+// 左侧深灰蓝木地板 + 窗外斜射蓝白冷天光
+const flG = ctx.createLinearGradient(0, 740, 0, 1080);
+flG.addColorStop(0, '#324250'); flG.addColorStop(1, '#202B35');
+ctx.fillStyle = flG; ctx.fillRect(0, 740, 780, 340);
+ctx.strokeStyle = 'rgba(20, 28, 36, 0.45)'; ctx.lineWidth = 2;
+for (let y = 768; y < 1080; y += 44) {
+  ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(780, y); ctx.stroke();
+}
+// 窗框投射在地板上的冷天光束
+const beamG = ctx.createLinearGradient(180, 740, 560, 1080);
+beamG.addColorStop(0, 'rgba(176, 206, 224, 0.34)');
+beamG.addColorStop(1, 'rgba(128, 162, 186, 0.04)');
+ctx.fillStyle = beamG;
+ctx.beginPath(); ctx.moveTo(128,740); ctx.lineTo(640,740); ctx.lineTo(770,1080); ctx.lineTo(280,1080); ctx.closePath(); ctx.fill();
+
+// 2. 窗外蓝调雨夜城市水粉远景
+const WX = 108, WY = 74, WW = 626, WH = 624;
+ctx.save();
+ctx.beginPath(); ctx.rect(WX, WY, WW, WH); ctx.clip();
+
+const skyG = ctx.createLinearGradient(WX, WY, WX, WY + WH);
+skyG.addColorStop(0.0, '#46627A');
+skyG.addColorStop(0.45, '#7393AB');
+skyG.addColorStop(0.82, '#A7C0CF');
+skyG.addColorStop(1.0, '#C2D4DD');
+ctx.fillStyle = skyG; ctx.fillRect(WX, WY, WW, WH);
+
+// 手绘水粉积云（柔和径向羽化云团，层次松软）
+function paintCloud(cx, cy, w, h) {
+  const puffs = [
+    [cx - w*0.24, cy + h*0.04, w*0.30, h*0.44, 'rgba(218,230,238,0.68)'],
+    [cx + w*0.22, cy + h*0.05, w*0.32, h*0.42, 'rgba(224,234,240,0.68)'],
+    [cx, cy - h*0.12, w*0.36, h*0.48, 'rgba(242,248,252,0.78)'],
+    [cx + w*0.06, cy + h*0.20, w*0.46, h*0.28, 'rgba(104,132,154,0.38)'],
+  ];
+  for (const [px, py, rx, ry, col] of puffs) {
+    ctx.save();
+    ctx.translate(px, py); ctx.scale(1, ry / rx);
+    const rg = ctx.createRadialGradient(0, 0, rx*0.1, 0, 0, rx);
+    rg.addColorStop(0, col); rg.addColorStop(0.75, col); rg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(0, 0, rx, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+}
+paintCloud(268, 178, 220, 62);
+paintCloud(532, 224, 240, 56);
+paintCloud(390, 286, 165, 40);
+
+// 远景大气透视雾楼
+const farB = [[95,380,105,340],[190,330,90,390],[272,400,115,320],[375,305,95,415],[460,355,105,365],[555,295,110,425],[650,365,100,355]];
+for (const [bx,by,bw,bh] of farB) {
+  const bg = ctx.createLinearGradient(bx, by, bx, by + bh);
+  bg.addColorStop(0, '#546F84'); bg.addColorStop(1, '#7995A8');
+  ctx.fillStyle = bg; ctx.fillRect(bx, by, bw, bh);
+  ctx.fillStyle = '#475F73'; ctx.fillRect(bx + bw - 14, by, 14, bh);
+}
+
+// 近景老居民楼剪影 + 温暖柔光小窗
+const nearB = [[96,448,148,270,true],[236,482,124,236,false],[352,412,138,306,true],[480,470,132,248,false],[600,424,140,294,true]];
+for (const [bx,by,bw,bh,pitched] of nearB) {
+  ctx.fillStyle = '#314454';
+  ctx.beginPath();
+  if (pitched) {
+    ctx.moveTo(bx, by); ctx.lineTo(bx + bw*0.5, by - 44); ctx.lineTo(bx + bw, by);
+  } else {
+    ctx.moveTo(bx, by); ctx.lineTo(bx + bw, by);
+  }
+  ctx.lineTo(bx + bw, by + bh); ctx.lineTo(bx, by + bh); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#253543'; ctx.fillRect(bx + bw - 18, by, 18, bh);
+
+  // 远窗暖灯 + 轻微胶片光晕
+  for (let wy = by + 26; wy < WY + WH - 28; wy += 42) {
+    for (let wx = bx + 20; wx < bx + bw - 26; wx += 32) {
+      const r = rnd();
+      if (r < 0.24) {
+        const glow = ctx.createRadialGradient(wx+7, wy+10, 2, wx+7, wy+10, 22);
+        glow.addColorStop(0, 'rgba(255, 228, 152, 0.55)');
+        glow.addColorStop(1, 'rgba(255, 210, 110, 0)');
+        ctx.fillStyle = glow; ctx.fillRect(wx - 16, wy - 14, 46, 48);
+        ctx.fillStyle = r < 0.08 ? '#FFF3C4' : '#F0C778';
+        ctx.fillRect(wx, wy, 13, 19);
+      } else if (r < 0.42) {
+        ctx.fillStyle = '#405668'; ctx.fillRect(wx, wy, 13, 19);
+      }
+    }
+  }
+}
+
+// 精致动漫电线杆与悬垂电线
+ctx.strokeStyle = '#22303C'; ctx.lineWidth = 4.5;
+ctx.beginPath(); ctx.moveTo(182, 332); ctx.lineTo(182, 700); ctx.stroke();
+ctx.lineWidth = 3;
+ctx.beginPath(); ctx.moveTo(154, 358); ctx.lineTo(210, 358); ctx.moveTo(160, 382); ctx.lineTo(204, 382); ctx.stroke();
+ctx.lineWidth = 1.8;
+ctx.beginPath(); ctx.moveTo(WX, 358); ctx.quadraticCurveTo(WX + WW*0.5, 434, WX + WW, 392); ctx.stroke();
+ctx.beginPath(); ctx.moveTo(WX, 386); ctx.quadraticCurveTo(WX + WW*0.5, 468, WX + WW, 414); ctx.stroke();
+
+// 细密雨丝与玻璃斜反光
+ctx.strokeStyle = 'rgba(226, 240, 248, 0.42)'; ctx.lineWidth = 1.4;
+for (let i = 0; i < 65; i++) {
+  const rx = WX + rnd()*WW, ry = WY + rnd()*WH, len = 24 + rnd()*34;
+  ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - len*0.32, ry + len); ctx.stroke();
+}
+// 窗玻璃柔和斜反光带
+const glassG = ctx.createLinearGradient(WX, WY, WX + WW, WY + WH);
+glassG.addColorStop(0.15, 'rgba(255,255,255,0)');
+glassG.addColorStop(0.26, 'rgba(230,242,250,0.12)');
+glassG.addColorStop(0.36, 'rgba(255,255,255,0)');
+ctx.fillStyle = glassG; ctx.fillRect(WX, WY, WW, WH);
+ctx.restore();
+
+// 3. 窗框、飘动半透明纱帘、窗台、旧书与绿萝（赛璐璐+背景融合层）
+celShape(polyPath([[WX-24,WY-24],[WX+WW+24,WY-24],[WX+WW+24,WY+4],[WX-24,WY+4]]), { base: '#573D2D', shadow: '#3D291D', shadowPathFn: polyPath([[WX-24,WY-10],[WX+WW+24,WY-10],[WX+WW+24,WY+4],[WX-24,WY+4]]), inkW: 2.5 });
+celShape(polyPath([[WX-24,WY],[WX+4,WY],[WX+4,WY+WH+8],[WX-24,WY+WH+8]]), { base: '#573D2D', rim: '#88A2B6', rimPathFn: polyPath([[WX-2,WY],[WX+4,WY],[WX+4,WY+WH],[WX-2,WY+WH]]), inkW: 2.5 });
+celShape(polyPath([[WX+WW-4,WY],[WX+WW+24,WY],[WX+WW+24,WY+WH+8],[WX+WW-4,WY+WH+8]]), { base: '#694934', rim: '#D8A86C', rimPathFn: polyPath([[WX+WW+16,WY],[WX+WW+24,WY],[WX+WW+24,WY+WH],[WX+WW+16,WY+WH]]), inkW: 2.5 });
+// 十字窗棂
+celShape(polyPath([[WX+WW*0.49,WY],[WX+WW*0.49+16,WY],[WX+WW*0.49+16,WY+WH],[WX+WW*0.49,WY+WH]]), { base: '#4E3729', rim: '#88A2B6', rimPathFn: polyPath([[WX+WW*0.49,WY],[WX+WW*0.49+4,WY],[WX+WW*0.49+4,WY+WH],[WX+WW*0.49,WY+WH]]), inkW: 2.2 });
+celShape(polyPath([[WX,WY+WH*0.54],[WX+WW,WY+WH*0.54],[WX+WW,WY+WH*0.54+16],[WX,WY+WH*0.54+16]]), { base: '#4E3729', rim: '#88A2B6', rimPathFn: polyPath([[WX,WY+WH*0.54],[WX+WW,WY+WH*0.54],[WX+WW,WY+WH*0.54+4],[WX,WY+WH*0.54+4]]), inkW: 2.2 });
+
+// 动画风半透明微风纱帘（柔顺S形褶皱 + 右缘台灯暖反光）
+ctx.save();
+ctx.beginPath();
+ctx.moveTo(WX+WW-112, WY+2);
+ctx.lineTo(WX+WW+4, WY+2);
+ctx.lineTo(WX+WW+6, WY+WH-8);
+ctx.bezierCurveTo(WX+WW-75, WY+WH-18, WX+WW-140, WY+WH-26, WX+WW-168, WY+WH-32);
+ctx.bezierCurveTo(WX+WW-206, WY+480, WX+WW-158, WY+260, WX+WW-112, WY+2);
+ctx.closePath();
+const curG = ctx.createLinearGradient(WX+WW-190, WY+200, WX+WW+6, WY+200);
+curG.addColorStop(0, 'rgba(215, 230, 240, 0.56)');
+curG.addColorStop(0.65, 'rgba(240, 244, 246, 0.72)');
+curG.addColorStop(1, 'rgba(255, 236, 196, 0.80)');
+ctx.fillStyle = curG; ctx.fill();
+ctx.strokeStyle = 'rgba(92, 110, 124, 0.55)'; ctx.lineWidth = 2; ctx.stroke();
+// 柔和褶皱弧线
+ctx.strokeStyle = 'rgba(130, 152, 168, 0.35)'; ctx.lineWidth = 2.5;
+ctx.beginPath(); ctx.moveTo(WX+WW-70, WY+12); ctx.bezierCurveTo(WX+WW-128, WY+260, WX+WW-145, WY+470, WX+WW-118, WY+WH-24); ctx.stroke();
+ctx.beginPath(); ctx.moveTo(WX+WW-34, WY+12); ctx.bezierCurveTo(WX+WW-72, WY+260, WX+WW-84, WY+470, WX+WW-64, WY+WH-16); ctx.stroke();
+ctx.restore();
+// 窗帘杆
+celShape(polyPath([[WX-44,WY-40],[WX+WW+48,WY-40],[WX+WW+48,WY-30],[WX-44,WY-30]]), { base: '#3A2B22', inkW: 2.2 });
+
+// 窗台（顶面冷天光反射 + 底部硬阴影）
+celShape(polyPath([[WX-48,WY+WH-2],[WX+WW+48,WY+WH-2],[WX+WW+48,WY+WH+36],[WX-48,WY+WH+36]]), {
+  base: '#6A4B37',
+  shadow: '#3E2A1E', shadowPathFn: polyPath([[WX-48,WY+WH+18],[WX+WW+48,WY+WH+18],[WX+WW+48,WY+WH+36],[WX-48,WY+WH+36]]),
+  rim: '#9EB5C6', rimPathFn: polyPath([[WX-48,WY+WH-2],[WX+WW+48,WY+WH-2],[WX+WW+48,WY+WH+8],[WX-48,WY+WH+8]]),
+  inkW: 2.6
+});
+
+// 窗台旧书与红陶绿萝（清晰二分受光）
+celShape(polyPath([[134,668],[266,668],[266,698],[134,698]]), { base: '#465F74', shadow: '#2F4354', shadowPathFn: polyPath([[134,684],[266,684],[266,698],[134,698]]), inkW: 2.4 });
+celShape(polyPath([[144,642],[262,642],[262,668],[144,668]]), { base: '#C26D52', shadow: '#8F4934', shadowPathFn: polyPath([[144,656],[262,656],[262,668],[144,668]]), inkW: 2.4 });
+celShape(polyPath([[126,616],[234,616],[234,642],[126,642]]), { base: '#627E56', shadow: '#445B3C', shadowPathFn: polyPath([[126,630],[234,630],[234,642],[126,642]]), inkW: 2.4 });
+
+// 红陶花盆 + 心形手绘绿萝叶
+celShape(polyPath([[556,626],[654,626],[638,698],[572,698]]), {
+  base: '#BE6B4E', shadow: '#874632', shadowPathFn: polyPath([[556,626],[596,626],[596,698],[572,698]]),
+  rim: '#E8A878', rimPathFn: polyPath([[630,626],[654,626],[638,698],[622,698]]), inkW: 2.5
+});
+celShape(polyPath([[546,612],[664,612],[664,630],[546,630]]), { base: '#C97557', shadow: '#944E38', shadowPathFn: polyPath([[546,612],[590,612],[590,630],[546,630]]), inkW: 2.5 });
+const leafCoords = [
+  [575,595,38,22,-0.4],[625,582,42,22,0.3],[602,556,35,20,-0.1],[546,612,30,18,-0.6],
+  [658,605,34,18,0.5],[528,645,25,16,-0.8],[514,682,22,14,-0.9],[504,724,19,13,-0.7],
+  [678,638,25,15,0.7],[690,676,22,14,0.8],[698,716,19,13,0.6]
+];
+leafCoords.forEach(([lx,ly,rx,ry,rot], idx) => {
+  ctx.save(); ctx.translate(lx, ly); ctx.rotate(rot);
+  celShape(() => {
+    ctx.beginPath(); ctx.moveTo(-rx, 0); ctx.bezierCurveTo(-rx*0.4, -ry*1.2, rx*0.5, -ry*1.1, rx, 0);
+    ctx.bezierCurveTo(rx*0.5, ry*1.1, -rx*0.4, ry*1.2, -rx, 0); ctx.closePath();
+  }, {
+    base: idx % 2 ? '#7E9D62' : '#5E7D4F',
+    shadow: '#3D5736', shadowPathFn: () => { ctx.beginPath(); ctx.rect(-rx, 2, rx*2, ry*1.2); },
+    rim: '#B7CE86', rimPathFn: () => { ctx.beginPath(); ctx.rect(0, -ry, rx, ry*0.65); },
+    inkW: 2.2
+  });
+  ctx.restore();
+});
+
+// 4. 墙面便利贴与木搁板（融入背景，线条柔和较细）
+function celWallNote(x, y, w, h, rot, isPhoto) {
+  ctx.save(); ctx.translate(x + w/2, y + h/2); ctx.rotate(rot);
+  ctx.fillStyle = 'rgba(42, 28, 18, 0.22)'; ctx.fillRect(-w/2 - 5, -h/2 + 7, w, h);
+  celShape(polyPath([[-w/2,-h/2],[w/2,-h/2],[w/2,h/2],[-w/2,h/2]]), { base: '#F7ECD5', ink: '#6B5847', inkW: 1.8 });
+  ctx.fillStyle = 'rgba(232, 206, 154, 0.85)'; ctx.fillRect(-20, -h/2 - 8, 40, 14);
+  if (isPhoto) {
+    ctx.fillStyle = '#6A89A2'; ctx.fillRect(-w/2+10, -h/2+12, w-20, h-38);
+    ctx.fillStyle = '#364A5C'; ctx.fillRect(-w/2+10, -h/2+h-52, w-20, 26);
+    ctx.fillStyle = '#FCE4A2'; ctx.beginPath(); ctx.arc(-10, -22, 10, 0, Math.PI*2); ctx.fill();
+  } else {
+    ctx.strokeStyle = 'rgba(110,90,72,0.48)'; ctx.lineWidth = 1.6;
+    for (let ly = -h/2+24; ly < h/2-14; ly += 20) { ctx.beginPath(); ctx.moveTo(-w/2+12, ly); ctx.lineTo(w/2-12, ly); ctx.stroke(); }
+  }
+  ctx.restore();
+}
+celWallNote(852, 202, 108, 134, -0.04, false);
+celWallNote(986, 156, 98, 122, 0.03, true);
+celWallNote(1106, 218, 118, 144, -0.02, false);
+
+// 右上木搁板
+celShape(polyPath([[1310,204],[1830,204],[1830,228],[1310,228]]), {
+  base: '#6C4C35', shadow: '#452E1E', shadowPathFn: polyPath([[1310,218],[1830,218],[1830,228],[1310,228]]), inkW: 2.2
+});
+[[1332,96,32,108,'#4B647A'],[1368,108,26,96,'#C26D52'],[1398,88,32,116,'#A87B4F'],[1435,114,26,90,'#5C7558'],
+ [1466,102,30,102,'#D6A55D'],[1514,132,96,72,'#6B4A34'],[1632,120,26,84,'#5B7489'],[1662,108,32,96,'#C9925B'],[1698,126,30,78,'#B8644B']
+].forEach(([sx,sy,sw,sh,col]) => {
+  celShape(polyPath([[sx,sy],[sx+sw,sy],[sx+sw,sy+sh],[sx,sy+sh]]), {
+    base: col, shadow: 'rgba(28,18,12,0.28)', shadowPathFn: polyPath([[sx,sy],[sx+sw*0.42,sy],[sx+sw*0.42,sy+sh],[sx,sy+sh]]), inkW: 2
+  });
+});
+
+// =========================================================================
+// PART B：赛璐璐前景核心层（书桌、吉他、主角作曲家、卡带机、节拍器、台灯）
+// =========================================================================
+
+// 5. 实木书桌（水粉木纹底 + 清晰台灯暖光椭圆边界）
+const deskBg = ctx.createRadialGradient(1540, 745, 50, 1520, 760, 620);
+deskBg.addColorStop(0.0, '#FBE2A4');
+deskBg.addColorStop(0.38, '#D9A05D');
+deskBg.addColorStop(0.72, '#A26E43');
+deskBg.addColorStop(1.0, '#724B2E');
+celShape(polyPath([[690,684],[1920,684],[1920,926],[580,926]]), {
+  base: deskBg,
+  shadow: 'rgba(46, 28, 18, 0.34)',
+  shadowPathFn: polyPath([[690,684],[1080,684],[1160,926],[580,926]]), // 人物与吉他的桌面硬投影区
+  inkW: 3.0
+});
+// 细腻木纹线条
+ctx.save();
+ctx.strokeStyle = 'rgba(72, 44, 24, 0.16)'; ctx.lineWidth = 1.6;
+for (let y = 708; y < 918; y += 22) {
+  ctx.beginPath(); ctx.moveTo(640, y); ctx.bezierCurveTo(1050, y + 6, 1480, y - 5, 1920, y + 2); ctx.stroke();
+}
+ctx.restore();
+// 桌面厚度前缘与底抽屉
+celShape(polyPath([[580,926],[1920,926],[1920,964],[580,964]]), {
+  base: '#5C3C27', shadow: '#3D2517', shadowPathFn: polyPath([[580,946],[1920,946],[1920,964],[580,964]]),
+  rim: '#E8B872', rimPathFn: polyPath([[1180,926],[1860,926],[1860,934],[1180,934]]), inkW: 3.0
+});
+ctx.fillStyle = '#3B2518'; ctx.fillRect(624, 964, 1296, 116);
+celShape(polyPath([[1536,982],[1872,982],[1872,1062],[1536,1062]]), { base: '#543624', inkW: 2.6 });
+celShape(polyPath([[1676,1012],[1730,1012],[1730,1026],[1676,1026]]), { base: '#E0AE60', shadow: '#A87835', shadowPathFn: polyPath([[1676,1019],[1730,1019],[1730,1026],[1676,1026]]), inkW: 2.2 });
+
+// 6. 赛璐璐木吉他（曲线优美 + 清晰硬边阴影 + 右暖金高光 + 左冷蓝环境反光）
+celShape(polyPath([[648,492],[680,492],[684,724],[644,724]]), {
+  base: '#6A4730', shadow: '#442C1D', shadowPathFn: polyPath([[644,492],[660,492],[660,724],[644,724]]), inkW: 2.8
+});
+celShape(polyPath([[640,438],[688,438],[682,494],[646,494]]), { base: '#442C1D', inkW: 2.8 });
+for (let ty = 448; ty <= 484; ty += 16) {
+  celShape(() => { ctx.beginPath(); ctx.arc(632, ty, 5.5, 0, Math.PI*2); }, { base: '#CFD6DA', inkW: 1.8 });
+  celShape(() => { ctx.beginPath(); ctx.arc(696, ty, 5.5, 0, Math.PI*2); }, { base: '#CFD6DA', inkW: 1.8 });
+}
+const guitarCurve = () => {
+  ctx.beginPath();
+  ctx.moveTo(646, 724);
+  ctx.lineTo(684, 724);
+  ctx.bezierCurveTo(736, 728, 756, 774, 732, 822);
+  ctx.bezierCurveTo(784, 858, 790, 948, 738, 982);
+  ctx.bezierCurveTo(702, 1004, 646, 1004, 612, 982);
+  ctx.bezierCurveTo(568, 948, 574, 858, 622, 822);
+  ctx.bezierCurveTo(596, 774, 610, 728, 646, 724);
+  ctx.closePath();
+};
+celShape(guitarCurve, {
+  base: '#D09456',
+  shadow: '#8D5B34',
+  shadowPathFn: () => { ctx.beginPath(); ctx.moveTo(560, 720); ctx.lineTo(662, 720); ctx.bezierCurveTo(648, 830, 640, 910, 668, 1010); ctx.lineTo(560, 1010); ctx.closePath(); },
+  rim: '#FBE09F',
+  rimPathFn: () => { ctx.beginPath(); ctx.moveTo(736, 724); ctx.lineTo(795, 724); ctx.lineTo(795, 1010); ctx.lineTo(718, 1010); ctx.bezierCurveTo(758, 938, 760, 862, 722, 822); ctx.bezierCurveTo(744, 778, 734, 742, 736, 724); ctx.closePath(); },
+  inkW: 3.2
+});
+// 吉他左侧窗外冷蓝反光细边
+ctx.save(); guitarCurve(); ctx.clip();
+ctx.strokeStyle = 'rgba(136, 174, 202, 0.65)'; ctx.lineWidth = 7;
+ctx.beginPath(); ctx.moveTo(584, 868); ctx.quadraticCurveTo(582, 940, 620, 984); ctx.stroke();
+ctx.restore();
+// 音孔与琴码
+celShape(() => { ctx.beginPath(); ctx.arc(676, 804, 33, 0, Math.PI*2); }, { base: '#F2DCAD', inkW: 2.2 });
+celShape(() => { ctx.beginPath(); ctx.arc(676, 804, 25, 0, Math.PI*2); }, { base: '#2B1B13', inkW: 2.0 });
+celShape(polyPath([[640,876],[714,876],[714,894],[640,894]]), { base: '#472C1D', inkW: 2.4 });
+ctx.strokeStyle = 'rgba(255, 246, 224, 0.85)'; ctx.lineWidth = 1.5;
+for (let s = 0; s < 5; s++) { ctx.beginPath(); ctx.moveTo(656+s*7, 494); ctx.lineTo(660+s*8, 878); ctx.stroke(); }
+
+// 7. 主角“作曲家”（精细赛璐璐角色动画层！自然曲线 + 清晰衣褶阴影 + 暖金背光描边）
+// 木凳
+celShape(polyPath([[806,878],[1012,878],[1012,902],[806,902]]), { base: '#694730', shadow: '#452D1E', shadowPathFn: polyPath([[806,890],[1012,890],[1012,902],[806,902]]), inkW: 2.8 });
+celShape(polyPath([[826,902],[844,902],[818,1080],[800,1080]]), { base: '#4D3221', inkW: 2.6 });
+celShape(polyPath([[972,902],[990,902],[1016,1080],[998,1080]]), { base: '#593A26', inkW: 2.6 });
+celShape(polyPath([[822,982],[994,982],[994,996],[822,996]]), { base: '#4D3221', inkW: 2.4 });
+
+// 裤子
+celShape(polyPath([[818,798],[1052,808],[1042,894],[812,884]]), {
+  base: '#3C4D5D', shadow: '#26333F', shadowPathFn: polyPath([[812,798],[940,804],[920,894],[812,884]]), inkW: 3.0
+});
+
+// 橄榄绿针织开衫（修长微倾自然肩背曲线 + 赛璐璐硬边二分影 + 右缘金边受光！）
+const torsoPath = () => {
+  ctx.beginPath();
+  ctx.moveTo(844, 586);
+  ctx.bezierCurveTo(874, 550, 916, 538, 954, 540);
+  ctx.bezierCurveTo(996, 544, 1028, 566, 1046, 616);
+  ctx.bezierCurveTo(1062, 666, 1058, 740, 1034, 814);
+  ctx.lineTo(826, 810);
+  ctx.bezierCurveTo(806, 742, 806, 646, 844, 586);
+  ctx.closePath();
+};
+celShape(torsoPath, {
+  base: '#5D745B',
+  shadow: '#3B4C3D',
+  shadowPathFn: () => {
+    ctx.beginPath();
+    ctx.moveTo(790, 540); ctx.lineTo(924, 540);
+    ctx.bezierCurveTo(906, 640, 922, 718, 944, 820);
+    ctx.lineTo(790, 820); ctx.closePath();
+  },
+  rim: '#B7C88B',
+  rimPathFn: () => {
+    ctx.beginPath();
+    ctx.moveTo(1004, 548); ctx.lineTo(1080, 548); ctx.lineTo(1080, 824); ctx.lineTo(1012, 824);
+    ctx.bezierCurveTo(1038, 730, 1040, 644, 1004, 548); ctx.closePath();
+  },
+  inkW: 3.2
+});
+// 柔和衣褶墨线
+ctx.strokeStyle = INK; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+ctx.beginPath(); ctx.moveTo(914, 650); ctx.quadraticCurveTo(944, 676, 962, 722); ctx.stroke();
+ctx.beginPath(); ctx.moveTo(862, 730); ctx.quadraticCurveTo(908, 744, 948, 734); ctx.stroke();
+
+// 米白衬衫领口
+celShape(polyPath([[926,534],[1002,544],[980,584],[918,572]]), {
+  base: '#FAF0D9', shadow: '#D8C7A8', shadowPathFn: polyPath([[918,534],[954,538],[946,582],[918,572]]), inkW: 2.6
+});
+
+// 乐谱本（先铺在桌面上，使右臂与握笔手自然压在乐谱本上方！）
+ctx.fillStyle = 'rgba(48, 28, 16, 0.25)';
+ctx.beginPath(); ctx.moveTo(1140,762); ctx.lineTo(1372,738); ctx.lineTo(1408,828); ctx.lineTo(1176,858); ctx.closePath(); ctx.fill();
+celShape(polyPath([[1146,756],[1374,732],[1410,822],[1182,852]]), {
+  base: '#FCF3DF', shadow: '#E3D1AE', shadowPathFn: polyPath([[1146,756],[1268,744],[1302,836],[1182,852]]), inkW: 2.5
+});
+ctx.strokeStyle = 'rgba(92,72,52,0.55)'; ctx.lineWidth = 1.6;
+ctx.beginPath(); ctx.moveTo(1266, 744); ctx.lineTo(1300, 836); ctx.stroke();
+for (let r = 0; r < 5; r++) {
+  ctx.beginPath(); ctx.moveTo(1172+r*5, 768+r*15); ctx.lineTo(1254+r*5, 758+r*15); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(1292+r*5, 754+r*15); ctx.lineTo(1372+r*5, 744+r*15); ctx.stroke();
+}
+
+// 自然肩肘衔接的右臂、手与铅笔（覆盖在乐谱本边缘之上！）
+const armPath = () => {
+  ctx.beginPath();
+  ctx.moveTo(982, 594);
+  ctx.bezierCurveTo(1038, 636, 1110, 692, 1172, 746);
+  ctx.lineTo(1148, 774);
+  ctx.bezierCurveTo(1082, 742, 1004, 704, 954, 652);
+  ctx.bezierCurveTo(944, 636, 956, 602, 982, 594);
+  ctx.closePath();
+};
+celShape(armPath, {
+  base: '#6B8563',
+  shadow: '#435744',
+  shadowPathFn: polyPath([[946,646],[1160,758],[1148,782],[942,668]]),
+  rim: '#C8D896',
+  rimPathFn: polyPath([[982,592],[1174,744],[1164,754],[976,608]]),
+  inkW: 3.0
+});
+// 隐去肩部生硬封口线，让袖子自然长自开衫肩膀
+ctx.fillStyle = '#5D745B';
+ctx.beginPath(); ctx.ellipse(970, 622, 16, 26, -0.35, 0, Math.PI*2); ctx.fill();
+celShape(() => { ctx.beginPath(); ctx.ellipse(1178, 758, 24, 15, 0.22, 0, Math.PI*2); }, {
+  base: '#E6B694', shadow: '#BD8867', shadowPathFn: polyPath([[1146,760],[1210,760],[1210,782],[1146,782]]), inkW: 2.5
+});
+celShape(polyPath([[1176,751],[1244,777],[1240,785],[1172,759]]), { base: '#E2AC58', inkW: 2.0 });
+
+// 颈部与精致动漫 3/4 侧面头型
+celShape(polyPath([[942,502],[986,502],[986,548],[942,548]]), {
+  base: '#DDA986', shadow: '#B57F5F', shadowPathFn: polyPath([[942,502],[968,502],[964,548],[942,548]]), inkW: 2.6
+});
+const facePath = () => {
+  ctx.beginPath();
+  ctx.moveTo(932, 412);
+  ctx.bezierCurveTo(960, 386, 1018, 396, 1030, 434);
+  ctx.lineTo(1038, 456); // 鼻尖
+  ctx.lineTo(1028, 464);
+  ctx.bezierCurveTo(1028, 488, 1014, 512, 984, 514);
+  ctx.bezierCurveTo(946, 514, 922, 482, 932, 412);
+  ctx.closePath();
+};
+celShape(facePath, {
+  base: '#EAC09F',
+  shadow: '#C28D6D',
+  shadowPathFn: () => {
+    ctx.beginPath(); ctx.moveTo(918, 390); ctx.lineTo(996, 390);
+    ctx.bezierCurveTo(988, 450, 996, 488, 1012, 520); ctx.lineTo(918, 520); ctx.closePath();
+  },
+  rim: '#FFF1D4',
+  rimPathFn: polyPath([[1022,424],[1042,456],[1024,504],[1016,504],[1028,458],[1016,428]]),
+  inkW: 2.8
+});
+// 温柔克制的低垂睫毛与嘴角
+ctx.strokeStyle = INK; ctx.lineWidth = 2.6;
+ctx.beginPath(); ctx.moveTo(1004, 449); ctx.quadraticCurveTo(1014, 453, 1022, 450); ctx.stroke(); // 静静低垂的眼
+ctx.lineWidth = 2.0;
+ctx.beginPath(); ctx.moveTo(1018, 486); ctx.quadraticCurveTo(1024, 488, 1028, 485); ctx.stroke(); // 淡然唇线
+
+// 蓬松多层碎发（带经典赛璐璐月牙暖光高光！）
+const hairPath = () => {
+  ctx.beginPath();
+  ctx.moveTo(896, 448);
+  ctx.bezierCurveTo(892, 396, 922, 356, 974, 354);
+  ctx.bezierCurveTo(1024, 352, 1054, 384, 1054, 412);
+  ctx.lineTo(1038, 416); ctx.lineTo(1042, 428); ctx.lineTo(1022, 424);
+  ctx.bezierCurveTo(1002, 416, 974, 422, 958, 442);
+  ctx.lineTo(952, 476); ctx.lineTo(940, 492);
+  ctx.bezierCurveTo(916, 496, 900, 478, 896, 448);
+  ctx.closePath();
+};
+celShape(hairPath, {
+  base: '#352620',
+  shadow: '#211713',
+  shadowPathFn: polyPath([[888,350],[966,350],[956,500],[888,500]]),
+  rim: 'rgba(202, 146, 88, 0.58)',
+  rimPathFn: () => {
+    ctx.beginPath();
+    ctx.moveTo(996, 360); ctx.quadraticCurveTo(1038, 372, 1049, 405);
+    ctx.quadraticCurveTo(1030, 382, 994, 368); ctx.closePath();
+  },
+  inkW: 3.0
+});
+// 细框眼镜 + 镜片反光斜条
+ctx.strokeStyle = INK; ctx.lineWidth = 2.6;
+ctx.beginPath(); ctx.moveTo(952, 452); ctx.lineTo(1000, 450); ctx.stroke();
+ctx.fillStyle = 'rgba(255, 248, 226, 0.36)';
+ctx.fillRect(1000, 441, 26, 18); ctx.strokeRect(1000, 441, 26, 18);
+
+// 8. 桌面赛璐璐核心道具（纸团、卡带机、磁带、节拍器、粗陶杯）
+// 揉皱纸团
+celShape(polyPath([[1096,842],[1124,832],[1138,856],[1118,872],[1092,862]]), { base: '#FAF0D8', shadow: '#D5C09C', shadowPathFn: polyPath([[1092,852],[1138,856],[1118,872],[1092,862]]), inkW: 2.2 });
+celShape(polyPath([[1452,852],[1474,844],[1486,866],[1466,878],[1446,868]]), { base: '#FAF0D8', shadow: '#D5C09C', shadowPathFn: polyPath([[1446,860],[1486,866],[1466,878],[1446,868]]), inkW: 2.2 });
+
+// 复古卡带机（金属质感高光斜条 + 阴影）
+ctx.fillStyle = 'rgba(46, 28, 16, 0.34)'; ctx.fillRect(1276, 712, 224, 14);
+celShape(polyPath([[1284,618],[1502,618],[1502,716],[1284,716]]), {
+  base: '#9FA9B0',
+  shadow: '#6E7982', shadowPathFn: polyPath([[1284,696],[1502,696],[1502,716],[1284,716]]),
+  rim: '#F8ECD0', rimPathFn: polyPath([[1284,618],[1502,618],[1502,626],[1284,626]]),
+  inkW: 2.8
+});
+for (let k = 0; k < 5; k++) {
+  celShape(polyPath([[1302+k*30,604],[1322+k*30,604],[1322+k*30,618],[1302+k*30,618]]), { base: k===1 ? '#C8674E' : '#CFD6DB', inkW: 2.0 });
+}
+celShape(polyPath([[1308,642],[1430,642],[1430,698],[1308,698]]), {
+  base: '#2D3C49', rim: 'rgba(210,230,242,0.22)', rimPathFn: polyPath([[1318,642],[1354,642],[1330,698],[1308,698]]), inkW: 2.4
+});
+celShape(() => { ctx.beginPath(); ctx.arc(1342, 670, 13, 0, Math.PI*2); }, { base: '#FAF0D8', inkW: 2.0 });
+celShape(() => { ctx.beginPath(); ctx.arc(1396, 670, 13, 0, Math.PI*2); }, { base: '#FAF0D8', inkW: 2.0 });
+ctx.fillStyle = INK;
+ctx.beginPath(); ctx.arc(1342, 670, 5, 0, Math.PI*2); ctx.arc(1396, 670, 5, 0, Math.PI*2); ctx.fill();
+for (let sy = 644; sy <= 692; sy += 12)
+  for (let sx = 1446; sx <= 1484; sx += 12) { ctx.beginPath(); ctx.arc(sx, sy, 2.5, 0, Math.PI*2); ctx.fill(); }
+
+// 散落磁带与丝带
+celShape(polyPath([[1418,768],[1504,774],[1500,828],[1414,822]]), { base: '#3E3028', inkW: 2.4 });
+celShape(polyPath([[1426,775],[1496,780],[1494,802],[1424,797]]), { base: '#C86B50', inkW: 1.6 });
+ctx.strokeStyle = '#2B1F18'; ctx.lineWidth = 3.2;
+ctx.beginPath(); ctx.moveTo(1502, 804); ctx.bezierCurveTo(1542, 816, 1510, 844, 1554, 852); ctx.bezierCurveTo(1584, 856, 1574, 832, 1602, 838); ctx.stroke();
+
+// 木质节拍器
+ctx.fillStyle = 'rgba(46, 28, 16, 0.32)'; ctx.beginPath(); ctx.ellipse(1576, 718, 48, 8, 0, 0, Math.PI*2); ctx.fill();
+celShape(polyPath([[1536,716],[1622,716],[1592,582],[1566,582]]), {
+  base: '#83573A', shadow: '#523421', shadowPathFn: polyPath([[1536,716],[1576,716],[1576,582],[1566,582]]),
+  rim: '#E8BC7C', rimPathFn: polyPath([[1606,716],[1622,716],[1592,582],[1584,582]]), inkW: 2.6
+});
+celShape(polyPath([[1556,698],[1602,698],[1586,602],[1572,602]]), { base: '#FAF0D8', inkW: 2.0 });
+ctx.strokeStyle = INK; ctx.lineWidth = 3.2;
+ctx.beginPath(); ctx.moveTo(1579, 696); ctx.lineTo(1602, 606); ctx.stroke();
+celShape(polyPath([[1588,628],[1606,632],[1604,644],[1586,640]]), { base: '#E4B15E', inkW: 2.0 });
+
+// 粗陶马克杯 + 半透明动画蒸汽
+ctx.fillStyle = 'rgba(46, 28, 16, 0.30)'; ctx.beginPath(); ctx.ellipse(1716, 838, 42, 10, 0, 0, Math.PI*2); ctx.fill();
+celShape(polyPath([[1686,762],[1754,762],[1754,836],[1686,836]]), {
+  base: '#C26C51', shadow: '#8C4530', shadowPathFn: polyPath([[1686,762],[1714,762],[1714,836],[1686,836]]),
+  rim: '#F6C296', rimPathFn: polyPath([[1742,762],[1754,762],[1754,836],[1742,836]]), inkW: 2.6
+});
+celShape(() => { ctx.beginPath(); ctx.ellipse(1720, 762, 34, 10, 0, 0, Math.PI*2); }, { base: '#FAF0D8', inkW: 2.4 });
+celShape(() => { ctx.beginPath(); ctx.ellipse(1720, 762, 25, 6, 0, 0, Math.PI*2); }, { base: '#4A2F1E', inkW: 1.4 });
+ctx.strokeStyle = INK; ctx.lineWidth = 10; ctx.beginPath(); ctx.arc(1754, 796, 17, -Math.PI/2, Math.PI/2); ctx.stroke();
+ctx.strokeStyle = '#C26C51'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(1754, 796, 17, -Math.PI/2, Math.PI/2); ctx.stroke();
+// 动画风柔和蒸汽曲线
+ctx.save(); ctx.strokeStyle = 'rgba(255, 250, 236, 0.56)'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+ctx.beginPath(); ctx.moveTo(1712, 746); ctx.bezierCurveTo(1696, 718, 1726, 690, 1706, 654); ctx.stroke();
+ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(255, 250, 236, 0.36)';
+ctx.beginPath(); ctx.moveTo(1730, 742); ctx.bezierCurveTo(1744, 716, 1722, 692, 1736, 664); ctx.stroke();
+ctx.restore();
+
+// 9. 黄铜鹅颈台灯 + 剧场版级暖光锥与胶片光晕 (Halation)
+// 底座与鹅颈杆
+celShape(() => { ctx.beginPath(); ctx.ellipse(1796, 728, 68, 19, 0, 0, Math.PI*2); }, {
+  base: '#D49E52', shadow: '#8C622B', shadowPathFn: polyPath([[1720,730],[1870,730],[1870,756],[1720,756]]), inkW: 2.8
+});
+ctx.save();
+ctx.strokeStyle = INK; ctx.lineWidth = 18; ctx.lineCap = 'round';
+ctx.beginPath(); ctx.moveTo(1796, 714); ctx.bezierCurveTo(1822, 590, 1796, 442, 1650, 456); ctx.stroke();
+ctx.strokeStyle = '#D6A054'; ctx.lineWidth = 12;
+ctx.beginPath(); ctx.moveTo(1796, 714); ctx.bezierCurveTo(1822, 590, 1796, 442, 1650, 456); ctx.stroke();
+ctx.strokeStyle = '#FCE6AE'; ctx.lineWidth = 3.5;
+ctx.beginPath(); ctx.moveTo(1793, 712); ctx.bezierCurveTo(1817, 590, 1792, 446, 1650, 454); ctx.stroke();
+ctx.restore();
+
+// 墨绿灯罩
+celShape(polyPath([[1578,444],[1694,444],[1732,516],[1532,516]]), {
+  base: '#40604E',
+  shadow: '#273E32', shadowPathFn: polyPath([[1532,444],[1610,444],[1588,516],[1532,516]]),
+  rim: '#7AA387', rimPathFn: polyPath([[1672,444],[1694,444],[1732,516],[1704,516]]),
+  inkW: 3.0
+});
+celShape(() => { ctx.beginPath(); ctx.ellipse(1632, 516, 94, 18, 0, 0, Math.PI*2); }, { base: '#FFF9E2', inkW: 2.5 });
+
+// 剧场版体积暖光束 + 35mm 胶片橙金辉光 (Halation)
+ctx.save();
+ctx.globalCompositeOperation = 'screen';
+const beam = ctx.createRadialGradient(1632, 520, 20, 1590, 710, 480);
+beam.addColorStop(0.0, 'rgba(255, 244, 198, 0.72)');
+beam.addColorStop(0.32, 'rgba(248, 204, 120, 0.34)');
+beam.addColorStop(0.70, 'rgba(232, 164, 82, 0.12)');
+beam.addColorStop(1.0, 'rgba(232, 164, 82, 0.0)');
+ctx.fillStyle = beam;
+ctx.beginPath(); ctx.moveTo(1536, 516); ctx.lineTo(1728, 516); ctx.lineTo(1920, 910); ctx.lineTo(1160, 910); ctx.closePath(); ctx.fill();
+
+// 灯泡口柔光晕
+const halo = ctx.createRadialGradient(1632, 518, 12, 1632, 518, 220);
+halo.addColorStop(0, 'rgba(255, 248, 214, 0.55)');
+halo.addColorStop(0.45, 'rgba(246, 184, 96, 0.18)');
+halo.addColorStop(1, 'rgba(246, 184, 96, 0)');
+ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(1632, 518, 220, 0, Math.PI*2); ctx.fill();
+ctx.restore();
+
+// 悬浮光尘微粒
+[[1488,576,4.5],[1572,612,3.5],[1656,564,4],[1428,648,3.2],[1712,636,4],[1514,686,2.8],[1368,708,3.5],[1608,588,3]].forEach(([mx,my,r]) => {
+  ctx.fillStyle = 'rgba(255, 248, 214, 0.85)';
+  ctx.beginPath(); ctx.arc(mx, my, r, 0, Math.PI*2); ctx.fill();
+});
+
+// =========================================================================
+// PART C：35mm 赛璐璐胶片微颗粒与电影暗角收尾
+// =========================================================================
+const grainC = document.createElement('canvas');
+grainC.width = 256; grainC.height = 256;
+const gctx = grainC.getContext('2d');
+const gimg = gctx.createImageData(256, 256);
+for (let i = 0; i < gimg.data.length; i += 4) {
+  const v = 128 + (rnd() - 0.5) * 42;
+  gimg.data[i] = gimg.data[i+1] = gimg.data[i+2] = v;
+  gimg.data[i+3] = 28;
+}
+gctx.putImageData(gimg, 0, 0);
+ctx.save();
+ctx.globalCompositeOperation = 'overlay';
+ctx.fillStyle = ctx.createPattern(grainC, 'repeat');
+ctx.fillRect(0, 0, W, H);
+ctx.restore();
+
+// 极克制的温暖电影暗角
+const vig = ctx.createRadialGradient(W*0.52, H*0.48, H*0.42, W*0.5, H*0.5, W*0.72);
+vig.addColorStop(0, 'rgba(0,0,0,0)');
+vig.addColorStop(1, 'rgba(22, 18, 16, 0.28)');
+ctx.fillStyle = vig; ctx.fillRect(0, 0, W, H);
+</script>
+</body>
+</html>

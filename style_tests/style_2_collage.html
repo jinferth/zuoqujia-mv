@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #d8c7a9; }
+  canvas { display: block; width: 1920px; height: 1080px; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// =========================================================================
+// 《作曲家》卡② 样图 2：纸艺拼贴绘本 (1920x1080)
+// 牛皮纸与旧报纸底纹 + 剪纸白边/撕纸毛边 + 层层立体投影 + 硫酸纸暖光层
+// =========================================================================
+const W = 1920, H = 1080;
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let seed = 884211;
+function rnd() {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+function jitter(v, amt) { return v + (rnd() - 0.5) * 2 * amt; }
+
+// =========================================================================
+// 1. 程序化纸张材质工厂：牛皮纸 / 旧报纸 / 手工色卡纸 / 瓦楞纸 / 乐谱纸
+// =========================================================================
+function createPaperPattern(w, h, baseHex, opts = {}) {
+  const oc = document.createElement('canvas');
+  oc.width = w; oc.height = h;
+  const g = oc.getContext('2d');
+  g.fillStyle = baseHex;
+  g.fillRect(0, 0, w, h);
+
+  // 纸浆颗粒噪声
+  const img = g.getImageData(0, 0, w, h);
+  const d = img.data;
+  const grain = opts.grain ?? 14;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (rnd() - 0.5) * grain * 2;
+    d[i]   = Math.max(0, Math.min(255, d[i]   + n));
+    d[i+1] = Math.max(0, Math.min(255, d[i+1] + n * 0.95));
+    d[i+2] = Math.max(0, Math.min(255, d[i+2] + n * 0.85));
+  }
+  g.putImageData(img, 0, 0);
+
+  // 纸浆细纤维丝
+  const fibers = opts.fibers ?? 180;
+  for (let i = 0; i < fibers; i++) {
+    const x = rnd() * w, y = rnd() * h;
+    const len = 4 + rnd() * 16;
+    const ang = rnd() * Math.PI * 2;
+    g.strokeStyle = rnd() > 0.5 ? 'rgba(255,250,240,0.22)' : 'rgba(65,45,28,0.16)';
+    g.lineWidth = 0.6 + rnd() * 0.9;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.quadraticCurveTo(x + Math.cos(ang)*len*0.5 + jitter(0,2), y + Math.sin(ang)*len*0.5 + jitter(0,2), x + Math.cos(ang)*len, y + Math.sin(ang)*len);
+    g.stroke();
+  }
+
+  // 可选：瓦楞纸条纹
+  if (opts.corrugated) {
+    for (let y = 0; y < h; y += 8) {
+      g.fillStyle = 'rgba(40,22,10,0.16)';
+      g.fillRect(0, y, w, 3);
+      g.fillStyle = 'rgba(255,240,210,0.12)';
+      g.fillRect(0, y + 3, w, 2);
+    }
+  }
+
+  // 可选：针织纹理/布纹纸
+  if (opts.woven) {
+    g.strokeStyle = 'rgba(255,250,235,0.11)';
+    g.lineWidth = 1;
+    for (let x = 0; x < w; x += 6) {
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+    }
+    g.strokeStyle = 'rgba(20,30,22,0.12)';
+    for (let y = 0; y < h; y += 6) {
+      g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
+    }
+  }
+
+  // 可选：旧报纸抽象版面底纹 (无可读大字干扰，仅报栏线与微灰排版肌理)
+  if (opts.newspaper) {
+    g.strokeStyle = 'rgba(70,58,45,0.15)';
+    g.lineWidth = 1.2;
+    const cols = 4;
+    const colW = w / cols;
+    for (let c = 0; c < cols; c++) {
+      const cx = c * colW + 10;
+      g.beginPath(); g.moveTo(c * colW + 4, 8); g.lineTo(c * colW + 4, h - 8); g.stroke();
+      // 抽象微灰印条
+      for (let y = 14; y < h - 14; y += 9) {
+        if (rnd() < 0.14) { y += 10; continue; }
+        const bw = (colW - 22) * (0.55 + rnd() * 0.42);
+        g.fillStyle = `rgba(65,55,44,${0.06 + rnd() * 0.08})`;
+        g.fillRect(cx, y, bw, 3.2);
+      }
+      // 报刊小半调插图灰块
+      if (c === 1 || c === 3) {
+        const bx = cx, by = 40 + c * 45, bw = colW - 24, bh = 56;
+        g.fillStyle = 'rgba(70,60,50,0.08)';
+        g.fillRect(bx, by, bw, bh);
+        g.fillStyle = 'rgba(55,45,35,0.12)';
+        for (let py = by + 3; py < by + bh; py += 5)
+          for (let px = bx + 3; px < bx + bw; px += 5)
+            g.fillRect(px, py, 1.5, 1.5);
+      }
+    }
+    // 岁月泛黄斑点
+    for (let i = 0; i < 16; i++) {
+      const gx = rnd()*w, gy = rnd()*h, gr = 18 + rnd()*55;
+      const rg = g.createRadialGradient(gx, gy, 2, gx, gy, gr);
+      rg.addColorStop(0, 'rgba(155,112,58,0.11)');
+      rg.addColorStop(1, 'rgba(155,112,58,0)');
+      g.fillStyle = rg;
+      g.beginPath(); g.arc(gx, gy, gr, 0, Math.PI*2); g.fill();
+    }
+  }
+
+  // 可选：水彩冷纸渐变纹理
+  if (opts.wash) {
+    for (let i = 0; i < 14; i++) {
+      const gx = rnd()*w, gy = rnd()*h, gr = 40 + rnd()*110;
+      const rg = g.createRadialGradient(gx, gy, 5, gx, gy, gr);
+      rg.addColorStop(0, opts.wash);
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = rg;
+      g.beginPath(); g.arc(gx, gy, gr, 0, Math.PI*2); g.fill();
+    }
+  }
+
+  return ctx.createPattern(oc, 'repeat');
+}
+
+// 预生成纸张库
+const P = {
+  kraftBg:     createPaperPattern(320, 320, '#D4BE9C', { grain: 16, fibers: 260, newspaper: true }),
+  warmWall:    createPaperPattern(320, 320, '#E6C99B', { grain: 14, fibers: 220 }),
+  coolWall:    createPaperPattern(320, 320, '#718799', { grain: 15, fibers: 200 }),
+  skyPaper:    createPaperPattern(320, 320, '#8BA6BA', { grain: 14, fibers: 170 }),
+  cloudPaper:  createPaperPattern(200, 200, '#DCE6EC', { grain: 10, fibers: 120 }),
+  bldgFar:     createPaperPattern(220, 220, '#5B7489', { grain: 14, fibers: 140, newspaper: true }),
+  bldgNear:    createPaperPattern(220, 220, '#364A5C', { grain: 16, fibers: 150 }),
+  woodDark:    createPaperPattern(260, 260, '#5A3D2A', { grain: 14, fibers: 160, corrugated: true }),
+  woodDesk:    createPaperPattern(320, 320, '#A57449', { grain: 14, fibers: 180 }),
+  guitarBody:  createPaperPattern(220, 220, '#CC945A', { grain: 12, fibers: 140, corrugated: true }),
+  cardigan:    createPaperPattern(220, 220, '#566C57', { grain: 13, fibers: 150, woven: true }),
+  cardiganLit: createPaperPattern(220, 220, '#79916B', { grain: 12, fibers: 120, woven: true }),
+  pants:       createPaperPattern(200, 200, '#32414E', { grain: 14, fibers: 130, woven: true }),
+  hair:        createPaperPattern(180, 180, '#2F221C', { grain: 12, fibers: 120 }),
+  skin:        createPaperPattern(180, 180, '#D9A685', { grain: 9, fibers: 80 }),
+  creamPaper:  createPaperPattern(220, 220, '#F6EBD4', { grain: 10, fibers: 120 }),
+  lampGreen:   createPaperPattern(200, 200, '#3C5949', { grain: 12, fibers: 120 }),
+  terracotta:  createPaperPattern(180, 180, '#B8644B', { grain: 14, fibers: 130 }),
+  leafMid:     createPaperPattern(180, 180, '#5F7F54', { grain: 12, fibers: 100 }),
+  leafLit:     createPaperPattern(180, 180, '#89A66B', { grain: 10, fibers: 90 }),
+  metalGrey:   createPaperPattern(200, 200, '#99A1A8', { grain: 12, fibers: 110 }),
+  brass:       createPaperPattern(180, 180, '#D49E54', { grain: 10, fibers: 90 }),
+  floorCool:   createPaperPattern(260, 260, '#3B4D5C', { grain: 16, fibers: 170, newspaper: true }),
+};
+
+// =========================================================================
+// 2. 核心纸艺剪贴/撕纸引擎：支持手剪白边 + 撕纸毛边 + 立体纸层投影
+// =========================================================================
+function subdivideTorn(pts, step = 12, rough = 3.2, closed = true) {
+  const out = [];
+  const n = pts.length;
+  const count = closed ? n : n - 1;
+  for (let i = 0; i < count; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    const dist = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const segs = Math.max(1, Math.round(dist / step));
+    const nx = -(b[1] - a[1]) / (dist || 1);
+    const ny = (b[0] - a[0]) / (dist || 1);
+    for (let s = 0; s < segs; s++) {
+      const t = s / segs;
+      const offset = (s === 0) ? 0 : (rnd() - 0.5) * 2 * rough;
+      out.push([
+        a[0] + (b[0] - a[0]) * t + nx * offset,
+        a[1] + (b[1] - a[1]) * t + ny * offset
+      ]);
+    }
+  }
+  if (!closed) out.push(pts[pts.length - 1]);
+  return out;
+}
+
+function tracePoly(pts) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+}
+
+function ellipsePts(cx, cy, rx, ry, steps = 32, rot = 0) {
+  const pts = [];
+  const c = Math.cos(rot), s = Math.sin(rot);
+  for (let i = 0; i < steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    const x = Math.cos(a) * rx, y = Math.sin(a) * ry;
+    pts.push([cx + x * c - y * s, cy + x * s + y * c]);
+  }
+  return pts;
+}
+
+function rectPts(x, y, w, h, tilt = 0) {
+  const cx = x + w/2, cy = y + h/2;
+  const c = Math.cos(tilt), s = Math.sin(tilt);
+  const raw = [[-w/2,-h/2],[w/2,-h/2],[w/2,h/2],[-w/2,h/2]];
+  return raw.map(([px, py]) => [cx + px*c - py*s, cy + px*s + py*c]);
+}
+
+function drawCutout(rawPts, opts = {}) {
+  const {
+    fill = P.creamPaper,
+    edge = 'scissor',        // 'scissor' (手剪白边) | 'torn' (撕纸毛边) | 'none'
+    borderWidth = 7,
+    borderColor = '#F7F1E3',
+    elevation = 10,          // Z层高度 -> 控制投影距离与柔化度
+    shadowAlpha = 0.28,
+    tornStep = 14,
+    tornRough = 3.2,
+    overlayGrad = null,
+    innerStroke = null,
+  } = opts;
+
+  const pts = edge === 'torn'
+    ? subdivideTorn(rawPts, tornStep, tornRough, true)
+    : subdivideTorn(rawPts, 28, 1.1, true); // 轻微手剪不规则感，杜绝机械直线
+
+  ctx.save();
+  // 1) 纸层阴影 + 剪纸白边/撕纸毛边外层
+  if (edge !== 'none') {
+    ctx.shadowColor = `rgba(32, 22, 14, ${shadowAlpha})`;
+    ctx.shadowBlur = elevation * 1.45;
+    ctx.shadowOffsetX = -elevation * 0.45; // 光从右侧台灯来，影略偏左下
+    ctx.shadowOffsetY = elevation * 0.65;
+    tracePoly(pts);
+    ctx.fillStyle = borderColor;
+    ctx.fill();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = borderWidth * 2;
+    ctx.strokeStyle = borderColor;
+    ctx.stroke();
+
+    // 撕纸纤维二次微毛边
+    if (edge === 'torn') {
+      ctx.shadowColor = 'transparent';
+      const fib = subdivideTorn(rawPts, tornStep * 0.7, tornRough * 1.35, true);
+      tracePoly(fib);
+      ctx.lineWidth = borderWidth * 0.9;
+      ctx.strokeStyle = 'rgba(252,247,236,0.72)';
+      ctx.stroke();
+    }
+  } else if (elevation > 0) {
+    ctx.shadowColor = `rgba(32, 22, 14, ${shadowAlpha})`;
+    ctx.shadowBlur = elevation * 1.3;
+    ctx.shadowOffsetX = -elevation * 0.4;
+    ctx.shadowOffsetY = elevation * 0.6;
+  }
+
+  // 2) 主体色纸填充
+  ctx.shadowColor = 'transparent';
+  tracePoly(pts);
+  ctx.fillStyle = fill;
+  ctx.fill();
+
+  // 可选：冷暖环境受光覆层
+  if (overlayGrad) {
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = overlayGrad;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  // 纸张边缘微弱压痕线
+  if (innerStroke) {
+    tracePoly(pts);
+    ctx.strokeStyle = innerStroke;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawMaskingTape(cx, cy, w, h, ang) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(ang);
+  ctx.fillStyle = 'rgba(238, 214, 165, 0.78)';
+  ctx.shadowColor = 'rgba(40,28,16,0.18)';
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 2;
+  const tp = subdivideTorn([[-w/2,-h/2],[w/2,-h/2],[w/2,h/2],[-w/2,h/2]], 6, 1.4, true);
+  tracePoly(tp);
+  ctx.fill();
+  ctx.restore();
+}
+
+// =========================================================================
+// 3. 场景层层拼贴绘制（与画风 1 完全一致的统一开场构图！）
+// =========================================================================
+
+// Layer 0: 旧报纸与牛皮纸底板（全画幅）
+ctx.fillStyle = P.kraftBg;
+ctx.fillRect(0, 0, W, H);
+
+// Layer 1: 房间墙面左右冷暖拼贴撕纸层（左冷灰蓝 vs 右暖米琥珀，画面边缘外延杜绝边角白缝）
+drawCutout([[-30,-30],[960,-30],[820,420],[880,760],[-30,760]], {
+  fill: P.coolWall, edge: 'torn', borderWidth: 9, borderColor: '#EAE4D8', elevation: 6, tornRough: 6
+});
+const warmWallGrad = ctx.createRadialGradient(1580, 480, 80, 1540, 520, 860);
+warmWallGrad.addColorStop(0, 'rgba(255, 224, 148, 0.58)');
+warmWallGrad.addColorStop(0.55, 'rgba(235, 178, 96, 0.22)');
+warmWallGrad.addColorStop(1, 'rgba(130, 96, 62, 0.14)');
+drawCutout([[860,-30],[1950,-30],[1950,780],[760,780],[830,360]], {
+  fill: P.warmWall, edge: 'torn', borderWidth: 10, borderColor: '#F5ECDC', elevation: 9, tornRough: 7,
+  overlayGrad: warmWallGrad
+});
+
+// 护墙板 / 地板底面拼贴
+drawCutout([[-30,740],[780,740],[780,1110],[-30,1110]], {
+  fill: P.floorCool, edge: 'torn', borderWidth: 6, elevation: 5, tornRough: 4
+});
+// 窗外投射在冷地板上的淡蓝梯形光纸片
+drawCutout([[130,745],[620,745],[720,1080],[260,1080]], {
+  fill: 'rgba(155, 184, 206, 0.24)', edge: 'none', elevation: 0
+});
+
+// Layer 2: 窗外冷现实（蓝调天空 + 撕纸云 + 层叠拼贴老居民楼 + 雨丝）
+const WX = 108, WY = 74, WW = 626, WH = 624;
+ctx.save();
+ctx.beginPath(); ctx.rect(WX, WY, WW, WH); ctx.clip();
+
+// 蓝调时刻天空纸层
+const skyGrad = ctx.createLinearGradient(WX, WY, WX, WY + WH);
+skyGrad.addColorStop(0, 'rgba(48, 72, 95, 0.55)');
+skyGrad.addColorStop(0.55, 'rgba(128, 160, 184, 0.15)');
+skyGrad.addColorStop(1, 'rgba(182, 202, 214, 0.28)');
+ctx.fillStyle = P.skyPaper; ctx.fillRect(WX, WY, WW, WH);
+ctx.fillStyle = skyGrad; ctx.fillRect(WX, WY, WW, WH);
+
+// 手撕棉纸云朵（2层）
+drawCutout(ellipsePts(260, 178, 115, 28, 28), { fill: P.cloudPaper, edge: 'torn', borderWidth: 5, elevation: 5, tornRough: 4 });
+drawCutout(ellipsePts(535, 224, 130, 26, 28), { fill: P.cloudPaper, edge: 'torn', borderWidth: 5, elevation: 5, tornRough: 4 });
+drawCutout(ellipsePts(395, 282, 95, 20, 24), { fill: P.cloudPaper, edge: 'torn', borderWidth: 4, elevation: 4, tornRough: 3 });
+
+// 远景旧报纸剪贴楼群
+const farB = [[95,380,105,340],[190,330,90,390],[272,400,115,320],[375,305,95,415],[460,355,105,365],[555,295,110,425],[650,365,100,355]];
+for (const [bx,by,bw,bh] of farB) {
+  drawCutout(rectPts(bx, by, bw, bh, (rnd()-0.5)*0.02), {
+    fill: P.bldgFar, edge: 'scissor', borderWidth: 4, borderColor: '#DCE5EC', elevation: 6
+  });
+}
+
+// 近景深青蓝居民楼剪纸 + 坡屋顶 + 温暖米黄剪纸小窗
+const nearB = [[96,448,148,270,true],[236,482,124,236,false],[352,412,138,306,true],[480,470,132,248,false],[600,424,140,294,true]];
+for (const [bx,by,bw,bh,pitched] of nearB) {
+  const poly = pitched
+    ? [[bx,by],[bx+bw*0.5,by-44],[bx+bw,by],[bx+bw,by+bh],[bx,by+bh]]
+    : [[bx,by],[bx+bw,by],[bx+bw,by+bh],[bx,by+bh]];
+  drawCutout(poly, { fill: P.bldgNear, edge: 'scissor', borderWidth: 5, borderColor: '#E5EBF0', elevation: 10 });
+  // 稀疏暖黄窗灯小纸片
+  for (let wy = by + 26; wy < WY + WH - 28; wy += 42) {
+    for (let wx = bx + 20; wx < bx + bw - 26; wx += 32) {
+      const r = rnd();
+      if (r < 0.23) {
+        drawCutout(rectPts(wx, wy, 14, 20, (rnd()-0.5)*0.08), {
+          fill: r < 0.08 ? '#FCEBC0' : '#E8BE76', edge: 'none', elevation: 2
+        });
+      }
+    }
+  }
+}
+
+// 窗外细黑棉线电线与电线杆
+ctx.strokeStyle = '#24313D';
+ctx.lineWidth = 4;
+ctx.beginPath(); ctx.moveTo(182, 336); ctx.lineTo(182, 700); ctx.stroke();
+ctx.lineWidth = 3;
+ctx.beginPath(); ctx.moveTo(156, 360); ctx.lineTo(208, 360); ctx.moveTo(162, 384); ctx.lineTo(202, 384); ctx.stroke();
+ctx.lineWidth = 2;
+ctx.beginPath(); ctx.moveTo(WX, 360); ctx.quadraticCurveTo(WX + WW*0.5, 430, WX + WW, 396); ctx.stroke();
+ctx.beginPath(); ctx.moveTo(WX, 388); ctx.quadraticCurveTo(WX + WW*0.5, 464, WX + WW, 418); ctx.stroke();
+
+// 白色细斜雨丝 (铅笔/白线感)
+ctx.strokeStyle = 'rgba(238, 245, 250, 0.52)';
+ctx.lineWidth = 1.6;
+for (let i = 0; i < 48; i++) {
+  const rx = WX + rnd()*WW, ry = WY + rnd()*WH;
+  ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - 12, ry + 34); ctx.stroke();
+}
+ctx.restore();
+
+// Layer 3: 老式木窗框拼贴 + 微风硫酸纸纱帘 + 窗台旧书与绿萝剪纸
+// 外窗框四边 (深胡桃木纸板)
+drawCutout(rectPts(WX - 24, WY - 24, WW + 48, 28), { fill: P.woodDark, edge: 'scissor', borderWidth: 5, elevation: 12 });
+drawCutout(rectPts(WX - 24, WY, 28, WH + 10), { fill: P.woodDark, edge: 'scissor', borderWidth: 5, elevation: 12 });
+drawCutout(rectPts(WX + WW - 4, WY, 28, WH + 10), { fill: P.woodDark, edge: 'scissor', borderWidth: 5, elevation: 12 });
+// 十字窗棂
+drawCutout(rectPts(WX + WW*0.49, WY, 18, WH), { fill: P.woodDark, edge: 'scissor', borderWidth: 3, elevation: 10 });
+drawCutout(rectPts(WX, WY + WH*0.54, WW, 18), { fill: P.woodDark, edge: 'scissor', borderWidth: 3, elevation: 10 });
+
+// 半透明硫酸纸飘动纱帘
+ctx.save();
+ctx.globalAlpha = 0.72;
+drawCutout([
+  [WX + WW - 115, WY + 2], [WX + WW + 6, WY + 2], [WX + WW + 8, WY + WH - 12],
+  [WX + WW - 165, WY + WH - 30], [WX + WW - 196, WY + 430], [WX + WW - 135, WY + 220]
+], { fill: '#EBF1F4', edge: 'torn', borderWidth: 6, borderColor: '#FFFFFF', elevation: 14, tornRough: 4.5 });
+ctx.restore();
+// 窗帘挂杆
+drawCutout(rectPts(WX - 44, WY - 42, WW + 96, 12), { fill: P.hair, edge: 'scissor', borderWidth: 3, elevation: 14 });
+
+// 窗台厚纸板
+drawCutout(rectPts(WX - 48, WY + WH - 2, WW + 96, 38), { fill: P.woodDark, edge: 'scissor', borderWidth: 6, elevation: 14 });
+
+// 窗台左侧：三本略微错落的剪纸旧书
+drawCutout(rectPts(134, 668, 132, 30, -0.015), { fill: P.bldgNear, edge: 'scissor', borderWidth: 4, elevation: 10 });
+drawCutout(rectPts(144, 642, 118, 26, 0.018), { fill: P.terracotta, edge: 'scissor', borderWidth: 4, elevation: 11 });
+drawCutout(rectPts(126, 616, 108, 25, -0.025), { fill: P.leafMid, edge: 'scissor', borderWidth: 4, elevation: 12 });
+
+// 窗台右侧：红陶花盆 + 多片独立剪纸绿萝叶片 (层层投影！)
+drawCutout([[556,626],[654,626],[638,698],[572,698]], { fill: P.terracotta, edge: 'scissor', borderWidth: 5, elevation: 13 });
+drawCutout(rectPts(546, 612, 118, 20), { fill: P.terracotta, edge: 'scissor', borderWidth: 4, elevation: 14 });
+const leafList = [
+  [575,595,38,24,-0.4,P.leafMid], [625,582,42,24,0.3,P.leafLit], [602,556,36,22,-0.1,P.leafLit],
+  [546,612,32,20,-0.6,P.leafMid], [658,605,36,20,0.5,P.leafLit], [528,645,26,18,-0.8,P.leafMid],
+  [514,682,24,16,-0.9,P.leafLit], [504,724,20,15,-0.7,P.leafMid], [678,638,26,17,0.7,P.leafLit],
+  [690,676,24,16,0.8,P.leafMid], [698,716,20,15,0.6,P.leafLit]
+];
+for (const [lx,ly,rx,ry,rot,pat] of leafList) {
+  drawCutout(ellipsePts(lx, ly, rx, ry, 20, rot), { fill: pat, edge: 'scissor', borderWidth: 4, elevation: 14 });
+}
+
+// Layer 4: 墙上拼贴乐谱草稿与复古拍立得 + 右上木搁板与磁带黑胶
+function drawWallNote(x, y, w, h, tilt, isPhoto) {
+  drawCutout(rectPts(x, y, w, h, tilt), { fill: P.creamPaper, edge: 'torn', borderWidth: 5, elevation: 8, tornRough: 2.5 });
+  ctx.save();
+  ctx.translate(x + w/2, y + h/2);
+  ctx.rotate(tilt);
+  if (isPhoto) {
+    ctx.fillStyle = P.skyPaper; ctx.fillRect(-w/2 + 10, -h/2 + 12, w - 20, h - 38);
+    ctx.fillStyle = '#364A5C'; ctx.fillRect(-w/2 + 10, -h/2 + h - 54, w - 20, 28);
+    ctx.fillStyle = '#F7DCA3'; ctx.beginPath(); ctx.arc(-10, -24, 11, 0, Math.PI*2); ctx.fill();
+  } else {
+    ctx.strokeStyle = 'rgba(92, 74, 58, 0.45)';
+    ctx.lineWidth = 1.6;
+    for (let ly = -h/2 + 24; ly < h/2 - 14; ly += 20) {
+      ctx.beginPath(); ctx.moveTo(-w/2 + 14, ly); ctx.lineTo(w/2 - 14, ly); ctx.stroke();
+    }
+    ctx.fillStyle = '#4B392D';
+    ctx.strokeStyle = '#4B392D'; ctx.lineWidth = 1.8;
+    [[-18,-16],[14,4],[-6,24]].forEach(([nx,ny]) => {
+      ctx.beginPath(); ctx.ellipse(nx, ny, 4.8, 3.6, -0.3, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(nx + 4, ny); ctx.lineTo(nx + 4, ny - 15); ctx.stroke();
+    });
+  }
+  ctx.restore();
+  drawMaskingTape(x + w/2, y - 2, 46, 15, tilt * 0.5 + (rnd()-0.5)*0.2);
+}
+drawWallNote(852, 202, 108, 134, -0.05, false);
+drawWallNote(986, 156, 98, 122, 0.04, true);
+drawWallNote(1106, 218, 118, 144, -0.03, false);
+
+// 右上木搁板与拼贴书/磁带
+drawCutout(rectPts(1310, 204, 520, 24), { fill: P.woodDark, edge: 'scissor', borderWidth: 5, elevation: 12 });
+const sItems = [
+  [1332,96,32,108,P.bldgNear,-0.02],[1368,108,26,96,P.terracotta,0.01],[1398,88,32,116,P.woodDesk,-0.01],
+  [1435,114,26,90,P.cardigan,0.03],[1466,102,30,102,P.brass,-0.02],[1514,132,96,72,P.woodDark,0.0],
+  [1632,120,26,84,P.bldgFar,-0.03],[1662,108,32,96,P.guitarBody,0.02],[1698,126,30,78,P.terracotta,-0.01]
+];
+for (const [sx,sy,sw,sh,pat,tl] of sItems) {
+  drawCutout(rectPts(sx, sy, sw, sh, tl), { fill: pat, edge: 'scissor', borderWidth: 4, elevation: 10 });
+}
+
+// Layer 5: 实木创作书桌 (透视纸板 + 桌面暖光叠加)
+const deskGlow = ctx.createRadialGradient(1530, 740, 40, 1510, 750, 560);
+deskGlow.addColorStop(0, 'rgba(255, 236, 178, 0.68)');
+deskGlow.addColorStop(0.5, 'rgba(242, 185, 98, 0.25)');
+deskGlow.addColorStop(1, 'rgba(62, 38, 22, 0.28)');
+drawCutout([[690,684],[1920,684],[1920,926],[580,926]], {
+  fill: P.woodDesk, edge: 'scissor', borderWidth: 7, elevation: 16, overlayGrad: deskGlow
+});
+// 桌前缘与抽屉
+drawCutout([[580,926],[1920,926],[1920,964],[580,964]], { fill: P.woodDark, edge: 'scissor', borderWidth: 5, elevation: 16 });
+drawCutout([[624,964],[1920,964],[1920,1080],[624,1080]], { fill: P.woodDark, edge: 'none', elevation: 8 });
+drawCutout(rectPts(1536, 982, 336, 80), { fill: P.woodDesk, edge: 'scissor', borderWidth: 4, elevation: 10 });
+drawCutout(rectPts(1676, 1012, 54, 14), { fill: P.brass, edge: 'scissor', borderWidth: 3, elevation: 12 });
+
+// Layer 6: 瓦楞纸拼贴木吉他 (斜靠桌边，多层剪纸结构！)
+// 琴头 & 琴颈
+drawCutout(rectPts(646, 492, 36, 222, -0.02), { fill: P.woodDark, edge: 'scissor', borderWidth: 5, elevation: 15 });
+drawCutout(rectPts(640, 438, 48, 60, -0.02), { fill: P.hair, edge: 'scissor', borderWidth: 4, elevation: 16 });
+for (let ty = 448; ty <= 484; ty += 16) {
+  drawCutout(ellipsePts(632, ty, 6, 4, 12), { fill: P.metalGrey, edge: 'none', elevation: 4 });
+  drawCutout(ellipsePts(696, ty, 6, 4, 12), { fill: P.metalGrey, edge: 'none', elevation: 4 });
+}
+// 葫芦形瓦楞纸吉他箱体
+const gBodyPts = [
+  [646,724],[684,724],[730,746],[748,788],[732,824],[764,864],[776,918],
+  [750,970],[686,994],[622,976],[586,924],[594,864],[622,824],[604,784],[618,744]
+];
+const gRim = ctx.createLinearGradient(586, 860, 776, 860);
+gRim.addColorStop(0, 'rgba(65, 92, 118, 0.32)');
+gRim.addColorStop(0.55, 'rgba(0,0,0,0)');
+gRim.addColorStop(1, 'rgba(255, 225, 145, 0.42)');
+drawCutout(gBodyPts, { fill: P.guitarBody, edge: 'scissor', borderWidth: 7, elevation: 18, overlayGrad: gRim });
+// 音孔圈与琴码
+drawCutout(ellipsePts(676, 804, 34, 34, 24), { fill: P.creamPaper, edge: 'none', elevation: 3 });
+drawCutout(ellipsePts(676, 804, 25, 25, 24), { fill: P.hair, edge: 'none', elevation: 2 });
+drawCutout(rectPts(640, 876, 74, 18), { fill: P.woodDark, edge: 'scissor', borderWidth: 3, elevation: 10 });
+// 琴弦
+ctx.strokeStyle = 'rgba(248, 238, 214, 0.78)';
+ctx.lineWidth = 1.6;
+for (let s = 0; s < 5; s++) {
+  ctx.beginPath(); ctx.moveTo(656 + s*7, 494); ctx.lineTo(660 + s*8, 878); ctx.stroke();
+}
+
+// Layer 7: 主角“作曲家”多层剪纸拼贴 (木凳 + 裤腿 + 橄榄绿织物纸开衫 + 头部与手)
+// 旧木凳
+drawCutout(rectPts(806, 878, 206, 24), { fill: P.woodDark, edge: 'scissor', borderWidth: 5, elevation: 15 });
+drawCutout([[826,902],[844,902],[818,1080],[800,1080]], { fill: P.woodDark, edge: 'scissor', borderWidth: 4, elevation: 14 });
+drawCutout([[972,902],[990,902],[1016,1080],[998,1080]], { fill: P.woodDark, edge: 'scissor', borderWidth: 4, elevation: 14 });
+drawCutout(rectPts(824, 982, 170, 14), { fill: P.woodDark, edge: 'scissor', borderWidth: 3, elevation: 12 });
+
+// 坐姿深蓝灰裤子
+drawCutout([[818,798],[1052,808],[1042,894],[812,884]], { fill: P.pants, edge: 'scissor', borderWidth: 6, elevation: 16 });
+
+// 橄榄绿针织开衫主体 + 受光层贴片
+drawCutout([
+  [834,588],[936,540],[1046,574],[1088,680],[1048,818],[822,812],[798,698]
+], { fill: P.cardigan, edge: 'scissor', borderWidth: 7, elevation: 18 });
+// 右侧受台灯暖光贴片 (剪纸双色明暗分层)
+drawCutout([
+  [948,546],[1044,576],[1084,678],[1046,812],[968,810],[980,670]
+], { fill: P.cardiganLit, edge: 'none', elevation: 4 });
+// 米白衬衫领口
+drawCutout([[928,534],[1004,544],[980,586],[920,574]], { fill: P.creamPaper, edge: 'scissor', borderWidth: 4, elevation: 18 });
+
+// (A) 摊开的乐谱本（先铺在桌面上，让人物右手与铅笔自然落在本子上方！）
+drawCutout([[1146,756],[1374,732],[1410,822],[1182,852]], { fill: P.creamPaper, edge: 'torn', borderWidth: 6, elevation: 14, tornRough: 2.8 });
+ctx.save();
+ctx.strokeStyle = 'rgba(105,82,58,0.55)'; ctx.lineWidth = 2;
+ctx.beginPath(); ctx.moveTo(1266, 744); ctx.lineTo(1300, 836); ctx.stroke();
+for (let r = 0; r < 5; r++) {
+  ctx.beginPath(); ctx.moveTo(1172 + r*5, 768 + r*15); ctx.lineTo(1254 + r*5, 758 + r*15); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(1292 + r*5, 754 + r*15); ctx.lineTo(1372 + r*5, 744 + r*15); ctx.stroke();
+}
+ctx.fillStyle = '#3B2B20';
+[[1204,768],[1232,784],[1324,766],[1348,782],[1218,808]].forEach(([nx,ny]) => {
+  ctx.beginPath(); ctx.ellipse(nx, ny, 5, 3.8, -0.3, 0, Math.PI*2); ctx.fill();
+});
+ctx.restore();
+
+// 伸向乐谱本的右臂与握笔的手（叠加在乐谱本上方！）
+drawCutout([
+  [992,606],[1092,686],[1174,748],[1146,776],[1042,728],[964,664]
+], { fill: P.cardiganLit, edge: 'scissor', borderWidth: 6, elevation: 20 });
+drawCutout(ellipsePts(1178, 758, 25, 16, 20, 0.22), { fill: P.skin, edge: 'scissor', borderWidth: 4, elevation: 21 });
+// 木质铅笔
+drawCutout([[1176,750],[1244,776],[1240,786],[1172,760]], { fill: P.brass, edge: 'scissor', borderWidth: 2.5, elevation: 22 });
+
+// 颈部、3/4 侧面头部、眼镜与蓬松多层剪纸头发
+drawCutout(rectPts(942, 504, 44, 48), { fill: P.skin, edge: 'scissor', borderWidth: 4, elevation: 19 });
+drawCutout(ellipsePts(978, 452, 56, 62, 28, -0.05), { fill: P.skin, edge: 'scissor', borderWidth: 6, elevation: 20 });
+// 侧鼻梁剪影点缀
+drawCutout([[1028,448],[1042,462],[1026,472]], { fill: P.skin, edge: 'none', elevation: 2 });
+// 蓬松黑棕剪纸发丛
+drawCutout([
+  [894,446],[904,380],[960,352],[1026,364],[1052,408],[1028,428],
+  [992,414],[954,438],[944,486],[912,498]
+], { fill: P.hair, edge: 'scissor', borderWidth: 6, elevation: 22 });
+// 细框眼镜
+ctx.save();
+ctx.strokeStyle = '#2B211C'; ctx.lineWidth = 4;
+ctx.beginPath(); ctx.moveTo(958, 452); ctx.lineTo(1002, 450); ctx.stroke();
+ctx.fillStyle = 'rgba(255,248,230,0.45)';
+ctx.fillRect(1002, 442, 26, 18); ctx.strokeRect(1002, 442, 26, 18);
+ctx.restore();
+
+// Layer 8: 桌面核心拼贴道具（揉皱纸团、复古卡带机、磁带、节拍器、粗陶杯）
+// 揉皱纸团 (多面体折纸感)
+drawCutout([[1096,842],[1124,832],[1138,856],[1118,872],[1092,862]], { fill: P.creamPaper, edge: 'scissor', borderWidth: 4, elevation: 12 });
+drawCutout([[1452,852],[1474,844],[1486,866],[1466,878],[1446,868]], { fill: P.creamPaper, edge: 'scissor', borderWidth: 4, elevation: 12 });
+
+// (B) 复古卡带机拼贴
+drawCutout(rectPts(1284, 618, 218, 98), { fill: P.metalGrey, edge: 'scissor', borderWidth: 6, elevation: 16 });
+for (let k = 0; k < 5; k++) {
+  drawCutout(rectPts(1302 + k*30, 604, 20, 14), { fill: k === 1 ? P.terracotta : P.creamPaper, edge: 'scissor', borderWidth: 2, elevation: 14 });
+}
+drawCutout(rectPts(1308, 642, 122, 56), { fill: P.bldgNear, edge: 'scissor', borderWidth: 3, elevation: 12 });
+drawCutout(ellipsePts(1342, 670, 13, 13, 18), { fill: P.creamPaper, edge: 'none', elevation: 4 });
+drawCutout(ellipsePts(1396, 670, 13, 13, 18), { fill: P.creamPaper, edge: 'none', elevation: 4 });
+ctx.fillStyle = '#2B221D';
+ctx.beginPath(); ctx.arc(1342, 670, 5, 0, Math.PI*2); ctx.arc(1396, 670, 5, 0, Math.PI*2); ctx.fill();
+// 扬声器圆点阵
+for (let sy = 644; sy <= 692; sy += 12)
+  for (let sx = 1446; sx <= 1484; sx += 12) {
+    ctx.beginPath(); ctx.arc(sx, sy, 2.8, 0, Math.PI*2); ctx.fill();
+  }
+
+// 散落的磁带盒 + 飘出深棕磁带丝带
+drawCutout(rectPts(1418, 768, 86, 54, 0.08), { fill: P.hair, edge: 'scissor', borderWidth: 4, elevation: 14 });
+drawCutout(rectPts(1426, 774, 70, 22, 0.08), { fill: P.terracotta, edge: 'none', elevation: 2 });
+ctx.strokeStyle = '#2D2018'; ctx.lineWidth = 3.5;
+ctx.beginPath(); ctx.moveTo(1502, 804); ctx.bezierCurveTo(1542, 816, 1510, 844, 1554, 852); ctx.bezierCurveTo(1584, 856, 1574, 832, 1602, 838); ctx.stroke();
+
+// (C) 木质节拍器拼贴 (“孤独是个节拍”)
+drawCutout([[1536,716],[1622,716],[1592,582],[1566,582]], { fill: P.woodDark, edge: 'scissor', borderWidth: 5, elevation: 16 });
+drawCutout([[1556,698],[1602,698],[1586,602],[1572,602]], { fill: P.creamPaper, edge: 'none', elevation: 4 });
+ctx.strokeStyle = '#2A1E17'; ctx.lineWidth = 4;
+ctx.beginPath(); ctx.moveTo(1579, 696); ctx.lineTo(1602, 606); ctx.stroke();
+drawCutout(rectPts(1588, 628, 18, 12, 0.25), { fill: P.brass, edge: 'scissor', borderWidth: 2, elevation: 14 });
+
+// (D) 粗陶马克杯 + 半透明纸条热气
+drawCutout(rectPts(1686, 762, 68, 74), { fill: P.terracotta, edge: 'scissor', borderWidth: 5, elevation: 16 });
+drawCutout(ellipsePts(1720, 762, 34, 10, 20), { fill: P.creamPaper, edge: 'none', elevation: 4 });
+drawCutout(ellipsePts(1720, 762, 26, 7, 20), { fill: '#4A3122', edge: 'none', elevation: 2 });
+ctx.strokeStyle = '#B8644B'; ctx.lineWidth = 9;
+ctx.beginPath(); ctx.arc(1756, 796, 16, -Math.PI/2, Math.PI/2); ctx.stroke();
+// 硫酸纸热气丝
+ctx.save(); ctx.globalAlpha = 0.55;
+drawCutout([[1706,748],[1696,718],[1712,690],[1702,664],[1714,664],[1724,692],[1708,720],[1718,748]], { fill: '#FFF9EC', edge: 'torn', borderWidth: 2, elevation: 4, tornRough: 2 });
+ctx.restore();
+
+// Layer 9: 硫酸纸暖光锥 + 黄铜鹅颈台灯剪纸
+ctx.save();
+ctx.globalCompositeOperation = 'screen';
+const coneG = ctx.createRadialGradient(1624, 520, 30, 1590, 700, 440);
+coneG.addColorStop(0, 'rgba(255, 240, 188, 0.72)');
+coneG.addColorStop(0.55, 'rgba(248, 200, 114, 0.34)');
+coneG.addColorStop(1, 'rgba(240, 180, 90, 0.0)');
+ctx.fillStyle = coneG;
+ctx.beginPath();
+ctx.moveTo(1536, 514); ctx.lineTo(1706, 514); ctx.lineTo(1920, 890); ctx.lineTo(1180, 890);
+ctx.closePath(); ctx.fill();
+ctx.restore();
+
+// 台灯底座、鹅颈弯曲灯杆与墨绿剪纸灯罩
+drawCutout(ellipsePts(1796, 728, 68, 19, 24), { fill: P.brass, edge: 'scissor', borderWidth: 5, elevation: 16 });
+ctx.save();
+ctx.shadowColor = 'rgba(32,22,14,0.3)'; ctx.shadowBlur = 14; ctx.shadowOffsetX = -6; ctx.shadowOffsetY = 8;
+ctx.strokeStyle = '#F7F1E3'; ctx.lineWidth = 22; ctx.lineCap = 'round';
+ctx.beginPath(); ctx.moveTo(1796, 714); ctx.bezierCurveTo(1822, 590, 1796, 442, 1650, 456); ctx.stroke();
+ctx.shadowColor = 'transparent';
+ctx.strokeStyle = P.brass; ctx.lineWidth = 12;
+ctx.beginPath(); ctx.moveTo(1796, 714); ctx.bezierCurveTo(1822, 590, 1796, 442, 1650, 456); ctx.stroke();
+ctx.restore();
+
+drawCutout([[1578,444],[1694,444],[1732,516],[1532,516]], { fill: P.lampGreen, edge: 'scissor', borderWidth: 6, elevation: 22 });
+drawCutout(ellipsePts(1632, 516, 94, 18, 24), { fill: '#FFF6D8', edge: 'none', elevation: 6 });
+
+// 悬浮手工小纸屑光点
+[[1488,576],[1572,612],[1656,564],[1428,648],[1712,636],[1514,686],[1368,708]].forEach(([mx,my]) => {
+  drawCutout(ellipsePts(mx, my, 4.5, 4.5, 10), { fill: '#FFF9E4', edge: 'none', elevation: 2 });
+});
+
+// 顶层微弱全图牛皮纸纤维统一叠加 (柔和融合纸艺氛围)
+ctx.save();
+ctx.globalAlpha = 0.08;
+ctx.globalCompositeOperation = 'multiply';
+ctx.fillStyle = P.kraftBg;
+ctx.fillRect(0, 0, W, H);
+ctx.restore();
+</script>
+</body>
+</html>

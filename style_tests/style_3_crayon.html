@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #f3ecdd; }
+  canvas { display: block; width: 1920px; height: 1080px; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// =========================================================================
+// 《作曲家》卡② 样图 3：蜡笔手绘绘本 (1920x1080)
+// 冷压水彩纸肌理 + 湿画法水彩晕染底色 + 细腻油画棒/蜡笔排线与柔和手绘描边
+// =========================================================================
+const W = 1920, H = 1080;
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let seed = 447193;
+function rnd() {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+function jitter(v, a) { return v + (rnd() - 0.5) * 2 * a; }
+
+// =========================================================================
+// 1. 生成冷压水彩纸纹理高度图 (真实纸纹凹凸，影响后续所有蜡笔附着！)
+// =========================================================================
+const paperCanvas = document.createElement('canvas');
+paperCanvas.width = 512; paperCanvas.height = 512;
+const pctx = paperCanvas.getContext('2d');
+const pimg = pctx.createImageData(512, 512);
+const pd = pimg.data;
+// 双尺度柔和噪声构建冷压纸凹坑
+const coarse = new Float32Array(128 * 128);
+for (let i = 0; i < coarse.length; i++) coarse[i] = rnd();
+for (let y = 0; y < 512; y++) {
+  for (let x = 0; x < 512; x++) {
+    const cx = (x >> 2) & 127, cy = (y >> 2) & 127;
+    const cx1 = (cx + 1) & 127, cy1 = (cy + 1) & 127;
+    const fx = (x & 3) / 4, fy = (y & 3) / 4;
+    const v00 = coarse[cy * 128 + cx], v10 = coarse[cy * 128 + cx1];
+    const v01 = coarse[cy1 * 128 + cx], v11 = coarse[cy1 * 128 + cx1];
+    const bi = (v00*(1-fx) + v10*fx)*(1-fy) + (v01*(1-fx) + v11*fx)*fy;
+    const fine = rnd();
+    const hVal = bi * 0.65 + fine * 0.35; // 0..1
+    const base = 232 + Math.round((hVal - 0.5) * 28);
+    const idx = (y * 512 + x) * 4;
+    pd[idx]     = Math.min(255, base + 8);
+    pd[idx + 1] = Math.min(255, base + 2);
+    pd[idx + 2] = Math.max(0, base - 10);
+    pd[idx + 3] = 255;
+  }
+}
+pctx.putImageData(pimg, 0, 0);
+const paperPat = ctx.createPattern(paperCanvas, 'repeat');
+
+// =========================================================================
+// 2. 水彩湿画法晕染 + 蜡笔干擦笔触 + 柔和手绘抖动线条引擎
+// =========================================================================
+function watercolorBlob(cx, cy, rx, ry, hex, alpha = 0.22, edgeAlpha = 0.14) {
+  ctx.save();
+  const pts = [];
+  const N = 26;
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2;
+    const rMod = 0.86 + Math.sin(a * 3 + cx) * 0.08 + rnd() * 0.14;
+    pts.push([cx + Math.cos(a) * rx * rMod, cy + Math.sin(a) * ry * rMod]);
+  }
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 0; i < N; i++) {
+    const p1 = pts[i], p2 = pts[(i + 1) % N];
+    ctx.quadraticCurveTo(p1[0], p1[1], (p1[0]+p2[0])/2, (p1[1]+p2[1])/2);
+  }
+  ctx.closePath();
+  const g = ctx.createRadialGradient(cx, cy, rx * 0.08, cx, cy, Math.max(rx, ry) * 1.05);
+  g.addColorStop(0, hex);
+  g.addColorStop(0.85, hex);
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = g;
+  ctx.fill();
+  // 水彩干边缘微沉色
+  ctx.globalAlpha = edgeAlpha;
+  ctx.strokeStyle = hex;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.restore();
+}
+
+// 模拟蜡笔/油画棒干擦笔触：沿路径散布带随机缝隙的颗粒微点簇
+function crayonLine(x0, y0, x1, y1, color, width = 4, alpha = 0.78, wobble = 2.2) {
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  const steps = Math.max(2, Math.ceil(dist / 3.2));
+  const nx = -(y1 - y0) / (dist || 1), ny = (x1 - x0) / (dist || 1);
+  ctx.save();
+  ctx.fillStyle = color;
+  let drift = 0;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    drift = drift * 0.72 + (rnd() - 0.5) * wobble;
+    const bx = x0 + (x1 - x0) * t + nx * drift;
+    const by = y0 + (y1 - y0) * t + ny * drift;
+    const grains = Math.max(3, Math.round(width * 1.45));
+    for (let k = 0; k < grains; k++) {
+      if (rnd() < 0.22) continue; // 纸纹露白呼吸感！
+      const ox = (rnd() - 0.5) * width * 1.25;
+      const oy = (rnd() - 0.5) * width * 1.25;
+      const sz = 0.8 + rnd() * (width * 0.42);
+      ctx.globalAlpha = alpha * (0.35 + rnd() * 0.65);
+      ctx.fillRect(bx + ox, by + oy, sz, sz);
+    }
+  }
+  ctx.restore();
+}
+
+function crayonPolyOutline(pts, color, width = 3.5, alpha = 0.78, closed = true) {
+  const n = pts.length;
+  const count = closed ? n : n - 1;
+  for (let i = 0; i < count; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    crayonLine(a[0], a[1], b[0], b[1], color, width, alpha, 2.0);
+  }
+}
+
+// 蜡笔多向柔和排线填充（在多边形裁剪区内手绘水彩底 + 蜡笔斜向刷涂！）
+function crayonFillPoly(pts, opts = {}) {
+  const {
+    washColor = '#D9B98A',
+    washAlpha = 0.52,
+    crayonColor = '#C89B62',
+    crayonColor2 = null,
+    angle = -0.35,
+    spacing = 8,
+    strokeW = 6.5,
+    outlineColor = '#46352A',
+    outlineW = 3.0,
+    grad = null
+  } = opts;
+
+  let minX = W, minY = H, maxX = 0, maxY = 0;
+  for (const [x, y] of pts) {
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+
+  // 轻微有机抖动边界
+  const jPts = pts.map(([x, y]) => [x + (rnd()-0.5)*3, y + (rnd()-0.5)*3]);
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(jPts[0][0], jPts[0][1]);
+  for (let i = 1; i < jPts.length; i++) ctx.lineTo(jPts[i][0], jPts[i][1]);
+  ctx.closePath();
+
+  // 1) 柔和半透明水彩底色
+  ctx.save();
+  ctx.globalAlpha = washAlpha;
+  ctx.fillStyle = grad || washColor;
+  ctx.fill();
+  ctx.restore();
+
+  // 2) 裁剪区内手绘蜡笔斜向排线 (露纸纹、不平涂！)
+  ctx.clip();
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  const diag = Math.hypot(maxX - minX, maxY - minY) * 0.62;
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const px = -sa, py = ca;
+  for (let d = -diag; d <= diag; d += spacing) {
+    const sx = cx + px * d - ca * diag;
+    const sy = cy + py * d - sa * diag;
+    const ex = cx + px * d + ca * diag;
+    const ey = cy + py * d + sa * diag;
+    const col = (crayonColor2 && rnd() > 0.55) ? crayonColor2 : crayonColor;
+    crayonLine(sx, sy, ex, ey, col, strokeW, 0.42 + rnd()*0.25, 3.0);
+  }
+  ctx.restore();
+
+  // 3) 柔和手绘蜡笔轮廓线
+  if (outlineColor && outlineW > 0) {
+    crayonPolyOutline(jPts, outlineColor, outlineW, 0.76, true);
+  }
+}
+
+function ellipsePts(cx, cy, rx, ry, n = 26, rot = 0) {
+  const pts = [], c = Math.cos(rot), s = Math.sin(rot);
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const x = Math.cos(a) * rx, y = Math.sin(a) * ry;
+    pts.push([cx + x*c - y*s, cy + x*s + y*c]);
+  }
+  return pts;
+}
+function rectPts(x, y, w, h) {
+  return [[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+}
+
+// =========================================================================
+// 3. 绘制手绘绘本场景（统一开场构图：冷雨暮窗 vs 暖光创作桌）
+// =========================================================================
+
+// Layer 0: 冷压暖白水彩纸底
+ctx.fillStyle = paperPat;
+ctx.fillRect(0, 0, W, H);
+
+// Layer 1: 墙面湿画法水彩冷暖大底色（左灰蓝暮光 -> 右琥珀暖光）
+const wallBgGrad = ctx.createLinearGradient(0, 0, W, 0);
+wallBgGrad.addColorStop(0.0, 'rgba(116, 146, 170, 0.58)');
+wallBgGrad.addColorStop(0.42, 'rgba(136, 152, 162, 0.40)');
+wallBgGrad.addColorStop(0.62, 'rgba(222, 185, 130, 0.44)');
+wallBgGrad.addColorStop(1.0, 'rgba(246, 206, 132, 0.64)');
+ctx.fillStyle = wallBgGrad;
+ctx.fillRect(0, 0, W, 760);
+
+// 多团水彩晕染水渍，打破任何渐变均匀感
+for (let i = 0; i < 16; i++) {
+  const x = rnd() * 880, y = rnd() * 740;
+  watercolorBlob(x, y, 120 + rnd()*140, 90 + rnd()*100, '#6B88A0', 0.12, 0.05);
+}
+for (let i = 0; i < 18; i++) {
+  const x = 900 + rnd() * 1020, y = rnd() * 760;
+  watercolorBlob(x, y, 130 + rnd()*160, 100 + rnd()*120, i % 2 ? '#EBB463' : '#F6D48D', 0.14, 0.05);
+}
+// 墙面蜡笔轻扫肌理
+for (let y = 20; y < 740; y += 22) {
+  crayonLine(880 + rnd()*120, y, 1900, y + jitter(0, 14), '#E8B870', 7, 0.16, 4);
+  crayonLine(20, y, 780 + rnd()*80, y + jitter(0, 12), '#5D7B94', 7, 0.15, 4);
+}
+
+// 左下方深灰蓝木地板水彩 + 窗外斜射柔和冷天光
+crayonFillPoly([[0,740],[780,740],[780,1080],[0,1080]], {
+  washColor: '#485E70', washAlpha: 0.72, crayonColor: '#364A5B', crayonColor2: '#5A7388',
+  angle: 0.04, spacing: 11, strokeW: 8, outlineColor: null
+});
+ctx.save();
+const floorBeam = ctx.createLinearGradient(160, 740, 580, 1080);
+floorBeam.addColorStop(0, 'rgba(176, 206, 224, 0.32)');
+floorBeam.addColorStop(0.75, 'rgba(148, 182, 204, 0.14)');
+floorBeam.addColorStop(1, 'rgba(148, 182, 204, 0)');
+ctx.fillStyle = floorBeam;
+ctx.beginPath(); ctx.moveTo(128,740); ctx.lineTo(630,740); ctx.lineTo(750,1080); ctx.lineTo(270,1080); ctx.closePath(); ctx.fill();
+ctx.restore();
+
+// Layer 2: 窗外雨雾暮色城市（水彩天空 + 蜡笔涂抹云朵与远近楼群）
+const WX = 108, WY = 74, WW = 626, WH = 624;
+ctx.save();
+ctx.beginPath(); ctx.rect(WX, WY, WW, WH); ctx.clip();
+const skyG = ctx.createLinearGradient(WX, WY, WX, WY + WH);
+skyG.addColorStop(0, '#64829C');
+skyG.addColorStop(0.55, '#95B0C4');
+skyG.addColorStop(1, '#C5D5DF');
+ctx.fillStyle = skyG; ctx.fillRect(WX, WY, WW, WH);
+// 天空蜡笔水平揉涂
+for (let y = WY + 10; y < WY + WH; y += 16) {
+  crayonLine(WX, y, WX + WW, y + jitter(0, 8), y < WY + 260 ? '#5C7B96' : '#B7CBD9', 8, 0.25, 3);
+}
+// 软糯绘本白云
+watercolorBlob(265, 175, 115, 32, '#F2F5F7', 0.65, 0.18);
+watercolorBlob(525, 224, 130, 30, '#EDF2F5', 0.62, 0.16);
+watercolorBlob(395, 282, 90, 22, '#E5EDF2', 0.55, 0.15);
+
+// 远楼水彩块
+const farB = [[95,380,105,340],[190,330,90,390],[272,400,115,320],[375,305,95,415],[460,355,105,365],[555,295,110,425],[650,365,100,355]];
+for (const [bx,by,bw,bh] of farB) {
+  crayonFillPoly(rectPts(bx, by, bw, bh), {
+    washColor: '#5C788E', washAlpha: 0.68, crayonColor: '#4E687D', angle: 1.5, spacing: 11, strokeW: 6, outlineColor: '#41586B', outlineW: 2
+  });
+}
+// 近楼深灰蓝蜡笔楼 + 暖橘微光小窗
+const nearB = [[96,448,148,270,true],[236,482,124,236,false],[352,412,138,306,true],[480,470,132,248,false],[600,424,140,294,true]];
+for (const [bx,by,bw,bh,pitched] of nearB) {
+  const poly = pitched
+    ? [[bx,by],[bx+bw*0.5,by-44],[bx+bw,by],[bx+bw,by+bh],[bx,by+bh]]
+    : rectPts(bx, by, bw, bh);
+  crayonFillPoly(poly, {
+    washColor: '#3B5063', washAlpha: 0.80, crayonColor: '#2D3F50', crayonColor2: '#4B6378',
+    angle: -0.9, spacing: 10, strokeW: 7, outlineColor: '#263544', outlineW: 2.8
+  });
+  for (let wy = by + 26; wy < WY + WH - 28; wy += 42) {
+    for (let wx = bx + 20; wx < bx + bw - 26; wx += 32) {
+      if (rnd() < 0.24) {
+        watercolorBlob(wx + 7, wy + 10, 16, 16, '#F7D286', 0.35, 0.0);
+        crayonFillPoly(rectPts(wx, wy, 14, 20), {
+          washColor: '#FBE6AD', washAlpha: 0.92, crayonColor: '#F3C772', spacing: 6, strokeW: 4, outlineColor: '#7A5B36', outlineW: 1.4
+        });
+      }
+    }
+  }
+}
+// 手绘电线杆与下垂细线
+crayonLine(182, 336, 182, 700, '#283644', 4, 0.85, 1.4);
+crayonLine(156, 360, 208, 360, '#283644', 3, 0.8, 1.2);
+crayonLine(162, 384, 202, 384, '#283644', 3, 0.8, 1.2);
+for (let i = 0; i < 20; i++) {
+  const t0 = i / 20, t1 = (i + 1) / 20;
+  const x0 = WX + WW*t0, x1 = WX + WW*t1;
+  const y0 = 364 + Math.sin(t0*Math.PI)*48 + t0*30;
+  const y1 = 364 + Math.sin(t1*Math.PI)*48 + t1*30;
+  crayonLine(x0, y0, x1, y1, '#2B3A47', 2.2, 0.72, 0.8);
+}
+// 柔和白色蜡笔细雨
+for (let i = 0; i < 45; i++) {
+  const rx = WX + rnd()*WW, ry = WY + rnd()*WH;
+  crayonLine(rx, ry, rx - 14, ry + 38, '#F4F8FA', 1.8, 0.45, 0.8);
+}
+ctx.restore();
+
+// Layer 3: 木窗框、微风纱帘、窗台旧书与蜡笔绿萝
+crayonFillPoly(rectPts(WX - 24, WY - 24, WW + 48, 28), { washColor: '#5B4030', washAlpha: 0.85, crayonColor: '#483022', spacing: 8, strokeW: 6, outlineColor: '#362319' });
+crayonFillPoly(rectPts(WX - 24, WY, 28, WH + 10), { washColor: '#5B4030', washAlpha: 0.85, crayonColor: '#483022', angle: 1.5, spacing: 8, strokeW: 6, outlineColor: '#362319' });
+crayonFillPoly(rectPts(WX + WW - 4, WY, 28, WH + 10), { washColor: '#694A36', washAlpha: 0.85, crayonColor: '#523727', angle: 1.5, spacing: 8, strokeW: 6, outlineColor: '#362319' });
+crayonFillPoly(rectPts(WX + WW*0.49, WY, 16, WH), { washColor: '#563D2E', washAlpha: 0.85, crayonColor: '#3F2B20', angle: 1.5, spacing: 7, strokeW: 5, outlineColor: '#332117', outlineW: 2 });
+crayonFillPoly(rectPts(WX, WY + WH*0.54, WW, 16), { washColor: '#563D2E', washAlpha: 0.85, crayonColor: '#3F2B20', angle: 0.0, spacing: 7, strokeW: 5, outlineColor: '#332117', outlineW: 2 });
+
+// 轻盈飘动的半透明手绘纱帘
+crayonFillPoly([
+  [WX + WW - 115, WY + 4], [WX + WW + 4, WY + 4], [WX + WW + 6, WY + WH - 10],
+  [WX + WW - 160, WY + WH - 32], [WX + WW - 194, WY + 430], [WX + WW - 134, WY + 220]
+], { washColor: '#F3F7F9', washAlpha: 0.56, crayonColor: '#DCE6EC', crayonColor2: '#F8ECD3', angle: 1.35, spacing: 12, strokeW: 8, outlineColor: '#90A2AE', outlineW: 2.2 });
+crayonLine(WX - 44, WY - 36, WX + WW + 48, WY - 36, '#3D2B20', 7, 0.85, 1.5);
+
+// 窗台 + 三本旧书 + 红陶绿萝
+crayonFillPoly(rectPts(WX - 48, WY + WH - 2, WW + 96, 38), { washColor: '#6E4F3A', washAlpha: 0.84, crayonColor: '#523828', crayonColor2: '#8EA6B8', angle: 0.0, spacing: 8, strokeW: 6, outlineColor: '#3A261B' });
+crayonFillPoly(rectPts(134, 668, 132, 30), { washColor: '#4C6478', washAlpha: 0.82, crayonColor: '#3B5063', spacing: 7, strokeW: 5, outlineColor: '#2B3A47' });
+crayonFillPoly(rectPts(144, 642, 118, 26), { washColor: '#C9755A', washAlpha: 0.82, crayonColor: '#A85840', spacing: 7, strokeW: 5, outlineColor: '#5A3124' });
+crayonFillPoly(rectPts(126, 616, 108, 25), { washColor: '#69855C', washAlpha: 0.82, crayonColor: '#4F6946', spacing: 7, strokeW: 5, outlineColor: '#34472E' });
+
+crayonFillPoly([[556,626],[654,626],[638,698],[572,698]], { washColor: '#C67357', washAlpha: 0.85, crayonColor: '#A6563D', crayonColor2: '#DDA072', angle: 1.2, spacing: 8, strokeW: 6, outlineColor: '#5E3325' });
+crayonFillPoly(rectPts(546, 612, 118, 20), { washColor: '#CF7E60', washAlpha: 0.88, crayonColor: '#B56247', spacing: 6, strokeW: 5, outlineColor: '#5E3325' });
+const leaves = [
+  [575,595,38,24,-0.4],[625,582,42,24,0.3],[602,556,36,22,-0.1],[546,612,32,20,-0.6],
+  [658,605,36,20,0.5],[528,645,26,18,-0.8],[514,682,24,16,-0.9],[504,724,20,15,-0.7],
+  [678,638,26,17,0.7],[690,676,24,16,0.8],[698,716,20,15,0.6]
+];
+leaves.forEach(([lx,ly,rx,ry,rot], idx) => {
+  crayonFillPoly(ellipsePts(lx, ly, rx, ry, 18, rot), {
+    washColor: idx % 2 ? '#8CA86B' : '#638255', washAlpha: 0.82,
+    crayonColor: idx % 2 ? '#A6BF7F' : '#4C6B42', angle: rot, spacing: 7, strokeW: 5.5, outlineColor: '#364A30', outlineW: 2.2
+  });
+});
+
+// Layer 4: 墙面手绘便利贴乐谱 & 右上木搁板
+function drawNote(x, y, w, h, isPhoto) {
+  crayonFillPoly(rectPts(x, y, w, h), { washColor: '#FAF2DF', washAlpha: 0.88, crayonColor: '#EFE0BE', spacing: 10, strokeW: 5, outlineColor: '#8B7459', outlineW: 2 });
+  crayonFillPoly(rectPts(x + w/2 - 22, y - 9, 44, 16), { washColor: '#E5C68B', washAlpha: 0.72, crayonColor: '#D4AC6A', spacing: 6, strokeW: 4, outlineColor: null });
+  if (isPhoto) {
+    crayonFillPoly(rectPts(x+10, y+12, w-20, h-38), { washColor: '#7593AA', washAlpha: 0.8, crayonColor: '#59778F', spacing: 8, strokeW: 5, outlineColor: '#485E70', outlineW: 1.5 });
+    watercolorBlob(x + 36, y + 36, 12, 12, '#FAD892', 0.85, 0.0);
+  } else {
+    for (let ly = y + 24; ly < y + h - 14; ly += 20) crayonLine(x+14, ly, x+w-14, ly, '#85705C', 1.8, 0.65, 1.2);
+  }
+}
+drawNote(852, 202, 108, 134, false);
+drawNote(986, 156, 98, 122, true);
+drawNote(1106, 218, 118, 144, false);
+
+crayonFillPoly(rectPts(1310, 204, 520, 24), { washColor: '#6D4C36', washAlpha: 0.85, crayonColor: '#543826', spacing: 8, strokeW: 6, outlineColor: '#3A2518' });
+[[1332,96,32,108,'#4B647A'],[1368,108,26,96,'#C26D52'],[1398,88,32,116,'#A87B4F'],[1435,114,26,90,'#5C7558'],
+ [1466,102,30,102,'#D6A55D'],[1514,132,96,72,'#6B4A34'],[1632,120,26,84,'#5B7489'],[1662,108,32,96,'#C9925B'],[1698,126,30,78,'#B8644B']
+].forEach(([sx,sy,sw,sh,col]) => {
+  crayonFillPoly(rectPts(sx, sy, sw, sh), { washColor: col, washAlpha: 0.82, crayonColor: col, angle: 1.5, spacing: 8, strokeW: 5, outlineColor: '#3D2B20', outlineW: 2.2 });
+});
+
+// Layer 5: 温暖手绘实木书桌 + 暖色水彩光池
+const deskG = ctx.createRadialGradient(1530, 745, 50, 1510, 760, 560);
+deskG.addColorStop(0, '#FAE2A6');
+deskG.addColorStop(0.45, '#DDA766');
+deskG.addColorStop(1, '#8F603B');
+crayonFillPoly([[690,684],[1920,684],[1920,926],[580,926]], {
+  grad: deskG, washAlpha: 0.84, crayonColor: '#B88049', crayonColor2: '#F2CA83',
+  angle: 0.02, spacing: 10, strokeW: 8, outlineColor: '#4A3120', outlineW: 3.2
+});
+crayonFillPoly([[580,926],[1920,926],[1920,964],[580,964]], { washColor: '#63412B', washAlpha: 0.88, crayonColor: '#4A2F1E', angle: 0.0, spacing: 8, strokeW: 6, outlineColor: '#352014' });
+crayonFillPoly([[624,964],[1920,964],[1920,1080],[624,1080]], { washColor: '#4E3424', washAlpha: 0.86, crayonColor: '#3C261A', angle: 0.1, spacing: 12, strokeW: 9, outlineColor: null });
+crayonFillPoly(rectPts(1536, 982, 336, 80), { washColor: '#6D4A33', washAlpha: 0.78, crayonColor: '#543724', spacing: 10, strokeW: 6, outlineColor: '#362115', outlineW: 2.5 });
+crayonFillPoly(rectPts(1676, 1012, 54, 14), { washColor: '#DFAA5C', washAlpha: 0.9, crayonColor: '#C88D42', spacing: 5, strokeW: 4, outlineColor: '#543724', outlineW: 2 });
+
+// Layer 6: 蜡笔手绘木吉他
+crayonFillPoly(rectPts(646, 492, 36, 222), { washColor: '#6A4730', washAlpha: 0.86, crayonColor: '#4E3220', angle: 1.5, spacing: 7, strokeW: 5, outlineColor: '#362116' });
+crayonFillPoly(rectPts(640, 438, 48, 60), { washColor: '#4E3220', washAlpha: 0.88, crayonColor: '#3A2316', spacing: 7, strokeW: 5, outlineColor: '#2B1A10' });
+const gBody = [
+  [646,724],[684,724],[730,746],[748,788],[732,824],[764,864],[776,918],
+  [750,970],[686,994],[622,976],[586,924],[594,864],[622,824],[604,784],[618,744]
+];
+const gGrad = ctx.createLinearGradient(586, 850, 776, 850);
+gGrad.addColorStop(0, '#9E6E46'); gGrad.addColorStop(0.55, '#D49A5E'); gGrad.addColorStop(1, '#F2C988');
+crayonFillPoly(gBody, { grad: gGrad, washAlpha: 0.86, crayonColor: '#C58A50', crayonColor2: '#ECC280', angle: 1.35, spacing: 9, strokeW: 7, outlineColor: '#472E1E', outlineW: 3.2 });
+crayonFillPoly(ellipsePts(676, 804, 30, 30, 22), { washColor: '#3B261A', washAlpha: 0.9, crayonColor: '#281911', spacing: 6, strokeW: 5, outlineColor: '#EBD3A5', outlineW: 3.5 });
+crayonFillPoly(rectPts(640, 876, 74, 18), { washColor: '#4E3220', washAlpha: 0.9, crayonColor: '#3A2316', spacing: 6, strokeW: 4, outlineColor: '#2A180E' });
+for (let s = 0; s < 5; s++) crayonLine(656 + s*7, 494, 660 + s*8, 878, '#F6E8CC', 1.6, 0.72, 0.7);
+
+// Layer 7: 主角“作曲家”（温暖绘本笔触，松软针织衫与柔和侧影）
+// 木凳
+crayonFillPoly(rectPts(806, 878, 206, 24), { washColor: '#694730', washAlpha: 0.88, crayonColor: '#523421', spacing: 7, strokeW: 5, outlineColor: '#382215' });
+crayonLine(834, 902, 810, 1080, '#4E3220', 12, 0.88, 1.5);
+crayonLine(980, 902, 1004, 1080, '#4E3220', 12, 0.88, 1.5);
+crayonLine(824, 988, 994, 988, '#4E3220', 9, 0.85, 1.5);
+
+// 裤子
+crayonFillPoly([[818,798],[1052,808],[1042,894],[812,884]], {
+  washColor: '#3E5060', washAlpha: 0.86, crayonColor: '#2E3D4B', crayonColor2: '#52687A', angle: -0.4, spacing: 9, strokeW: 7, outlineColor: '#26323D'
+});
+
+// 橄榄绿针织开衫（左暖暗绿 -> 右台灯暖黄绿高光）
+const cardG = ctx.createLinearGradient(800, 680, 1090, 660);
+cardG.addColorStop(0, '#465C4B'); cardG.addColorStop(0.55, '#647E5F'); cardG.addColorStop(1, '#A6B77E');
+crayonFillPoly([[834,588],[936,540],[1046,574],[1088,680],[1048,818],[822,812],[798,698]], {
+  grad: cardG, washAlpha: 0.84, crayonColor: '#566F55', crayonColor2: '#8FA672',
+  angle: -0.65, spacing: 8, strokeW: 7, outlineColor: '#324234', outlineW: 3.2
+});
+// 暖金轮廓高光笔触
+crayonLine(1046, 574, 1086, 678, '#FCE4A6', 5, 0.72, 1.8);
+crayonFillPoly([[928,534],[1004,544],[980,586],[920,574]], { washColor: '#FAF2DF', washAlpha: 0.9, crayonColor: '#EEDDBB', spacing: 6, strokeW: 4, outlineColor: '#75614C', outlineW: 2 });
+
+// 摊开的乐谱本（先画本子，再画右臂与握笔的手！）
+crayonFillPoly([[1146,756],[1374,732],[1410,822],[1182,852]], { washColor: '#FCF5E4', washAlpha: 0.92, crayonColor: '#F2E5C8', spacing: 9, strokeW: 6, outlineColor: '#785E45', outlineW: 2.5 });
+crayonLine(1266, 744, 1300, 836, '#A38666', 2.2, 0.75, 1.0);
+for (let r = 0; r < 5; r++) {
+  crayonLine(1172+r*5, 768+r*15, 1254+r*5, 758+r*15, '#8A735C', 1.8, 0.6, 1.0);
+  crayonLine(1292+r*5, 754+r*15, 1372+r*5, 744+r*15, '#8A735C', 1.8, 0.6, 1.0);
+}
+
+// 右臂、手与铅笔（自然搭在乐谱本上！）
+crayonFillPoly([[994,608],[1094,686],[1174,748],[1144,776],[1042,728],[968,666]], {
+  washColor: '#7D966D', washAlpha: 0.86, crayonColor: '#98AF7C', crayonColor2: '#5C7457',
+  angle: 0.55, spacing: 8, strokeW: 6.5, outlineColor: '#364736', outlineW: 3
+});
+crayonFillPoly(ellipsePts(1178, 758, 25, 16, 20, 0.25), { washColor: '#E3B290', washAlpha: 0.88, crayonColor: '#CF9672', spacing: 6, strokeW: 5, outlineColor: '#694534', outlineW: 2.2 });
+crayonLine(1174, 754, 1244, 780, '#DCA452', 7, 0.9, 1.0);
+crayonLine(1238, 778, 1249, 782, '#3B2B20', 4, 0.9, 0.5);
+
+// 颈、头、柔和侧脸与蓬松手绘头发
+crayonFillPoly(rectPts(942, 504, 44, 48), { washColor: '#D8A381', washAlpha: 0.86, crayonColor: '#BC8463', spacing: 6, strokeW: 5, outlineColor: '#664332', outlineW: 2 });
+crayonFillPoly(ellipsePts(978, 452, 56, 62, 24, -0.05), { washColor: '#E6B695', washAlpha: 0.88, crayonColor: '#D49E7A', crayonColor2: '#F5D5B8', angle: -0.4, spacing: 7, strokeW: 6, outlineColor: '#664332', outlineW: 2.6 });
+crayonLine(1028, 448, 1041, 463, '#664332', 2.8, 0.8, 0.8);
+crayonLine(1041, 463, 1026, 470, '#664332', 2.4, 0.75, 0.8);
+// 淡淡腮红与暖光面
+watercolorBlob(1008, 468, 16, 10, '#E39A7E', 0.35, 0.0);
+// 蓬松黑棕蜡笔头发
+crayonFillPoly([[894,446],[904,380],[960,352],[1026,364],[1052,408],[1028,428],[992,414],[954,438],[944,486],[912,498]], {
+  washColor: '#3B2B23', washAlpha: 0.88, crayonColor: '#2A1E18', crayonColor2: '#593F31',
+  angle: -0.8, spacing: 7, strokeW: 7, outlineColor: '#241812', outlineW: 3
+});
+crayonLine(1018, 366, 1048, 404, '#D9A76A', 4, 0.55, 1.5); // 头发边缘暖反光
+// 手绘细框眼镜
+crayonLine(958, 452, 1002, 450, '#36261E', 3, 0.85, 0.7);
+crayonPolyOutline(rectPts(1002, 442, 26, 18), '#36261E', 2.8, 0.85, true);
+
+// Layer 8: 桌面核心手绘道具（纸团、卡带机、磁带、节拍器、热茶杯）
+// 纸团
+crayonFillPoly(ellipsePts(1112, 854, 22, 16, 14), { washColor: '#FAF2DF', washAlpha: 0.9, crayonColor: '#E3D0AE', spacing: 6, strokeW: 4, outlineColor: '#7A6148', outlineW: 2 });
+crayonFillPoly(ellipsePts(1466, 862, 18, 14, 14), { washColor: '#FAF2DF', washAlpha: 0.9, crayonColor: '#E3D0AE', spacing: 6, strokeW: 4, outlineColor: '#7A6148', outlineW: 2 });
+
+// 复古卡带机
+crayonFillPoly(rectPts(1284, 618, 218, 98), { washColor: '#A8B1B8', washAlpha: 0.86, crayonColor: '#8B969E', crayonColor2: '#CFD6DA', angle: -0.2, spacing: 8, strokeW: 6, outlineColor: '#3E4850', outlineW: 2.8 });
+for (let k = 0; k < 5; k++) {
+  crayonFillPoly(rectPts(1302 + k*30, 604, 20, 14), { washColor: k===1 ? '#C76B52' : '#D5DADE', washAlpha: 0.9, crayonColor: k===1 ? '#A6523C' : '#B8C0C6', spacing: 5, strokeW: 3.5, outlineColor: '#3E4850', outlineW: 1.8 });
+}
+crayonFillPoly(rectPts(1308, 642, 122, 56), { washColor: '#3A4A58', washAlpha: 0.88, crayonColor: '#2B3844', spacing: 7, strokeW: 5, outlineColor: '#222C36', outlineW: 2.2 });
+crayonFillPoly(ellipsePts(1342, 670, 13, 13, 16), { washColor: '#FAF2DF', washAlpha: 0.92, crayonColor: '#E8D9BC', spacing: 5, strokeW: 4, outlineColor: '#3A2C22', outlineW: 1.8 });
+crayonFillPoly(ellipsePts(1396, 670, 13, 13, 16), { washColor: '#FAF2DF', washAlpha: 0.92, crayonColor: '#E8D9BC', spacing: 5, strokeW: 4, outlineColor: '#3A2C22', outlineW: 1.8 });
+// 散落磁带与卷曲磁带丝
+crayonFillPoly(rectPts(1418, 768, 86, 54), { washColor: '#4A3931', washAlpha: 0.88, crayonColor: '#362720', spacing: 7, strokeW: 5, outlineColor: '#261B16', outlineW: 2.2 });
+crayonFillPoly(rectPts(1426, 774, 70, 22), { washColor: '#C86D52', washAlpha: 0.9, crayonColor: '#B2583E', spacing: 5, strokeW: 4, outlineColor: '#5C2E20', outlineW: 1.6 });
+crayonLine(1504, 804, 1534, 820, '#36251C', 3, 0.85, 2.5);
+crayonLine(1534, 820, 1524, 846, '#36251C', 3, 0.85, 2.5);
+crayonLine(1524, 846, 1564, 854, '#36251C', 3, 0.85, 2.5);
+crayonLine(1564, 854, 1598, 836, '#36251C', 3, 0.85, 2.5);
+
+// 木质节拍器
+crayonFillPoly([[1536,716],[1622,716],[1592,582],[1566,582]], { washColor: '#7D5438', washAlpha: 0.88, crayonColor: '#634028', crayonColor2: '#A8744B', angle: 1.4, spacing: 7, strokeW: 5.5, outlineColor: '#3C2518', outlineW: 2.6 });
+crayonFillPoly([[1556,698],[1602,698],[1586,602],[1572,602]], { washColor: '#FAF0D8', washAlpha: 0.9, crayonColor: '#EAD8B4', spacing: 6, strokeW: 4, outlineColor: '#6B4C34', outlineW: 1.8 });
+crayonLine(1579, 696, 1602, 606, '#2F221A', 3.5, 0.9, 0.9);
+crayonFillPoly(rectPts(1588, 628, 18, 12), { washColor: '#DFAC5E', washAlpha: 0.92, crayonColor: '#C99042', spacing: 4, strokeW: 3, outlineColor: '#4A3120', outlineW: 1.6 });
+
+// 粗陶马克杯 + 柔和蜡笔白热气
+crayonFillPoly(rectPts(1686, 762, 68, 74), { washColor: '#C57054', washAlpha: 0.88, crayonColor: '#A8573E', crayonColor2: '#E39A72', angle: 1.4, spacing: 7, strokeW: 6, outlineColor: '#5C2F21', outlineW: 2.6 });
+crayonFillPoly(ellipsePts(1720, 762, 34, 10, 18), { washColor: '#FAF2DF', washAlpha: 0.9, crayonColor: '#EBD9B5', spacing: 5, strokeW: 4, outlineColor: '#5C2F21', outlineW: 2 });
+crayonFillPoly(ellipsePts(1720, 762, 24, 6, 16), { washColor: '#5C3B26', washAlpha: 0.9, crayonColor: '#422818', spacing: 4, strokeW: 3, outlineColor: null });
+crayonLine(1754, 778, 1770, 796, '#B56247', 7, 0.85, 1.5);
+crayonLine(1770, 796, 1754, 816, '#B56247', 7, 0.85, 1.5);
+// 袅袅白蜡笔蒸汽
+crayonLine(1712, 746, 1702, 718, '#FFFBF0', 5, 0.58, 3.2);
+crayonLine(1702, 718, 1716, 686, '#FFFBF0', 4.5, 0.48, 3.2);
+crayonLine(1716, 686, 1704, 656, '#FFFBF0', 3.5, 0.36, 3.2);
+crayonLine(1728, 742, 1736, 712, '#FFFBF0', 4, 0.45, 3.0);
+
+// Layer 9: 柔和羽化水彩灯晕 + 鹅颈黄铜台灯 + 油画棒光斑微尘
+ctx.save();
+const softHalo = ctx.createRadialGradient(1624, 535, 30, 1600, 620, 460);
+softHalo.addColorStop(0.0, 'rgba(255, 244, 198, 0.58)');
+softHalo.addColorStop(0.42, 'rgba(250, 214, 136, 0.28)');
+softHalo.addColorStop(0.76, 'rgba(242, 188, 102, 0.08)');
+softHalo.addColorStop(1.0, 'rgba(242, 188, 102, 0.0)');
+ctx.fillStyle = softHalo; ctx.fillRect(1080, 180, 840, 760);
+ctx.restore();
+// 底座、弯杆、墨绿灯罩
+crayonFillPoly(ellipsePts(1796, 728, 68, 19, 22), { washColor: '#D6A154', washAlpha: 0.9, crayonColor: '#BA833B', spacing: 6, strokeW: 5, outlineColor: '#5C3E1C', outlineW: 2.5 });
+const neckPts = [[1796,714],[1810,640],[1812,566],[1790,492],[1746,450],[1696,442],[1650,456]];
+for (let i = 0; i < neckPts.length - 1; i++) {
+  crayonLine(neckPts[i][0], neckPts[i][1], neckPts[i+1][0], neckPts[i+1][1], '#C99347', 11, 0.92, 1.2);
+  crayonLine(neckPts[i][0]-2, neckPts[i][1]-1, neckPts[i+1][0]-2, neckPts[i+1][1]-1, '#F2CE84', 4, 0.65, 1.0);
+}
+crayonFillPoly([[1578,444],[1694,444],[1732,516],[1532,516]], {
+  washColor: '#486855', washAlpha: 0.9, crayonColor: '#365242', crayonColor2: '#698B72',
+  angle: 0.2, spacing: 7, strokeW: 6, outlineColor: '#263A2E', outlineW: 3
+});
+crayonFillPoly(ellipsePts(1632, 516, 94, 18, 22), { washColor: '#FFF8DF', washAlpha: 0.95, crayonColor: '#FCE9B0', spacing: 5, strokeW: 5, outlineColor: '#C8984C', outlineW: 2 });
+
+// 柔和油画棒暖尘光点
+[[1488,576,7],[1572,612,5],[1656,564,6],[1428,648,5],[1712,636,6],[1514,686,4],[1368,708,5]].forEach(([mx,my,r]) => {
+  watercolorBlob(mx, my, r*2.4, r*2.4, '#FFF7D6', 0.55, 0.0);
+  crayonFillPoly(ellipsePts(mx, my, r, r, 10), { washColor: '#FFFDF2', washAlpha: 0.9, crayonColor: '#FFF4CC', spacing: 4, strokeW: 3, outlineColor: null });
+});
+
+// 顶层冷压纸纸纹统一叠加 (multiply 令所有颜色咬进纸纹！)
+ctx.save();
+ctx.globalCompositeOperation = 'multiply';
+ctx.globalAlpha = 0.32;
+ctx.fillStyle = paperPat;
+ctx.fillRect(0, 0, W, H);
+ctx.restore();
+</script>
+</body>
+</html>
